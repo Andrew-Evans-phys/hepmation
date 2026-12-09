@@ -13,6 +13,8 @@ use hepmation_core::{grid::Grid, rng, species::Species, units};
 /// Backend name, as `color_charge.engine.BACKEND`.
 const BACKEND: &str = "rust";
 
+mod physics;
+
 fn f64_zeros(py: Python<'_>, n: usize) -> Py<PyArray1<f64>> {
     vec![0.0f64; n].into_pyarray(py).unbind()
 }
@@ -231,6 +233,7 @@ fn hepmation(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("C_LIGHT", units::C_LIGHT)?;
     m.add_class::<State>()?;
     m.add_class::<Rng>()?;
+    m.add_class::<physics::Physics>()?;
     m.add_function(wrap_pyfunction!(philox4x64, m)?)?;
     m.add_function(wrap_pyfunction!(species, m)?)?;
     Ok(())

@@ -1,0 +1,165 @@
+//! Phase 2 bindings: forces, integrator and hadron inertia in Rust, called by
+//! the Python engine's Sim.step when QCD_PHYS=rust. Arrays come in a dict by
+//! the Python engine's names and are changed in place; the GIL is released
+//! while the physics runs.
+
+use hepmation_core::species::{Lookup, Species};
+use hepmation_physics::inertia::{Inertia, Start};
+use hepmation_physics::motion::{Motion, MotionParams, Particles};
+use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
+use pyo3::exceptions::PyKeyError;
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
+
+fn get<'py, T: FromPyObjectOwned<'py>>(d: &Bound<'py, PyDict>, k: &str) -> PyResult<T> {
+    d.get_item(k)?.ok_or_else(|| PyKeyError::new_err(k.to_string()))?.extract::<T>().map_err(Into::into)
+}
+
+fn f1<'py>(d: &Bound<'py, PyDict>, k: &str) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    Ok(d.get_item(k)?.ok_or_else(|| PyKeyError::new_err(k.to_string()))?.cast_into::<PyArray1<f64>>()?)
+}
+
+fn i1<'py>(d: &Bound<'py, PyDict>, k: &str) -> PyResult<Bound<'py, PyArray1<i64>>> {
+    Ok(d.get_item(k)?.ok_or_else(|| PyKeyError::new_err(k.to_string()))?.cast_into::<PyArray1<i64>>()?)
+}
+
+fn f2<'py>(d: &Bound<'py, PyDict>, k: &str) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    Ok(d.get_item(k)?.ok_or_else(|| PyKeyError::new_err(k.to_string()))?.cast_into::<PyArray2<f64>>()?)
+}
+
+fn params(p: &Bound<'_, PyDict>) -> PyResult<MotionParams> {
+    let cvx: Vec<f64> = get(p, "cvx")?;
+    let cvy: Vec<f64> = get(p, "cvy")?;
+    Ok(MotionParams {
+        w: get(p, "W")?,
+        h: get(p, "H")?,
+        d: get(p, "D")?,
+        rc: get(p, "rc")?,
+        r0: get(p, "r0")?,
+        core: get(p, "core")?,
+        pauli: get(p, "pauli")?,
+        rpauli: get(p, "rPauli")?,
+        rswap: get(p, "rSwap")?,
+        rann: get(p, "rAnn")?,
+        alphas: get(p, "alphaS")?,
+        gamma: get(p, "gamma")?,
+        temp: get(p, "T")?,
+        rdpd: get(p, "rDPD")?,
+        vmax: get(p, "vmax")?,
+        thermo: get(p, "thermo")?,
+        flavor: get::<f64>(p, "flavor")? > 0.5,
+        stepc: get(p, "stepc")?,
+        sigmas: get(p, "sigmaS")?,
+        hbarc: get(p, "HBARC")?,
+        eps_q2: get(p, "EPS_Q2")?,
+        g_dpd: get(p, "G_DPD")?,
+        c_light: get(p, "C_LIGHT")?,
+        sig_adj: get(p, "SIG_ADJ")?,
+        eps_bond: get(p, "EPS_BOND")?,
+        cvx: [cvx[0], cvx[1], cvx[2]],
+        cvy: [cvy[0], cvy[1], cvy[2]],
+    })
+}
+
+/// Forces, motion and hadron inertia of the Rust engine, with scratch kept
+/// between steps.
+#[pyclass(module = "hepmation")]
+pub struct Physics {
+    motion: Motion,
+    inertia: Inertia,
+    lookup: Lookup,
+}
+
+#[pymethods]
+impl Physics {
+    #[new]
+    fn new() -> Self {
+        Physics { motion: Motion::new(), inertia: Inertia::new(), lookup: Lookup::new(&Species::builtin()) }
+    }
+
+    /// One step of forces and motion for the first n quarks (string-flip
+    /// model, thermostat pair or off). arrs: x y z vx vy vz c a fl sp hg age
+    /// near nearJ (1-D) and thf thn (capacity x 3). bonds: flat (i, j) slot
+    /// pairs. Returns the random-event candidates (i, j, flags) in pair order:
+    /// flags bit 0 asks for a gluon-exchange draw, bit 1 an annihilation draw.
+    #[allow(clippy::type_complexity)]
+    fn motion_step<'py>(
+        &mut self,
+        py: Python<'py>,
+        arrs: &Bound<'py, PyDict>,
+        n: usize,
+        prm: &Bound<'py, PyDict>,
+        bonds: PyReadonlyArray1<'py, i64>,
+        dt: f64,
+    ) -> PyResult<(Bound<'py, PyArray1<i64>>, Bound<'py, PyArray1<i64>>, Bound<'py, PyArray1<u8>>)> {
+        let mp = params(prm)?;
+        let b: Vec<(i64, i64)> = bonds.as_slice()?.chunks_exact(2).map(|c| (c[0], c[1])).collect();
+        let (x, y, z) = (f1(arrs, "x")?, f1(arrs, "y")?, f1(arrs, "z")?);
+        let (vx, vy, vz) = (f1(arrs, "vx")?, f1(arrs, "vy")?, f1(arrs, "vz")?);
+        let (c, a, fl, sp, hg) = (i1(arrs, "c")?, i1(arrs, "a")?, i1(arrs, "fl")?, i1(arrs, "sp")?, i1(arrs, "hg")?);
+        let (age, near, near_j) = (f1(arrs, "age")?, f1(arrs, "near")?, i1(arrs, "nearJ")?);
+        let (thf, thn) = (f2(arrs, "thf")?, f2(arrs, "thn")?);
+        let (mut x, mut y, mut z) = (x.readwrite(), y.readwrite(), z.readwrite());
+        let (mut vx, mut vy, mut vz) = (vx.readwrite(), vy.readwrite(), vz.readwrite());
+        let (c, a, fl, sp, hg) = (c.readonly(), a.readonly(), fl.readonly(), sp.readonly(), hg.readonly());
+        let (mut age, mut near, mut near_j) = (age.readwrite(), near.readwrite(), near_j.readwrite());
+        let (mut thf, mut thn) = (thf.readwrite(), thn.readwrite());
+        let mut p = Particles {
+            x: &mut x.as_slice_mut()?[..n],
+            y: &mut y.as_slice_mut()?[..n],
+            z: &mut z.as_slice_mut()?[..n],
+            vx: &mut vx.as_slice_mut()?[..n],
+            vy: &mut vy.as_slice_mut()?[..n],
+            vz: &mut vz.as_slice_mut()?[..n],
+            c: &c.as_slice()?[..n],
+            a: &a.as_slice()?[..n],
+            fl: &fl.as_slice()?[..n],
+            sp: &sp.as_slice()?[..n],
+            hg: &hg.as_slice()?[..n],
+            age: &mut age.as_slice_mut()?[..n],
+            thf: &mut thf.as_slice_mut()?[..3 * n],
+            thn: &mut thn.as_slice_mut()?[..3 * n],
+            near: &mut near.as_slice_mut()?[..n],
+            near_j: &mut near_j.as_slice_mut()?[..n],
+        };
+        let m = &mut self.motion;
+        py.detach(|| m.step(&mut p, n, &mp, &b, dt));
+        Ok((
+            m.cand_i.clone().into_pyarray(py),
+            m.cand_j.clone().into_pyarray(py),
+            m.cand_f.clone().into_pyarray(py),
+        ))
+    }
+
+    /// Hadron inertia (kernels.inertia_kernel) for the first n quarks, from
+    /// the start state hg0 uid0 vx0 vy0 vz0 (first n0). Returns the number of
+    /// hadrons fixed.
+    fn inertia(&mut self, py: Python<'_>, arrs: &Bound<'_, PyDict>, n: usize, n0: usize) -> PyResult<usize> {
+        let (vx, vy, vz) = (f1(arrs, "vx")?, f1(arrs, "vy")?, f1(arrs, "vz")?);
+        let (hg, uid, a, fl, sp) = (i1(arrs, "hg")?, i1(arrs, "uid")?, i1(arrs, "a")?, i1(arrs, "fl")?, i1(arrs, "sp")?);
+        let (hg0, uid0) = (i1(arrs, "hg0")?, i1(arrs, "uid0")?);
+        let (vx0, vy0, vz0) = (f1(arrs, "vx0")?, f1(arrs, "vy0")?, f1(arrs, "vz0")?);
+        let (thf, thn) = (f2(arrs, "thf")?, f2(arrs, "thn")?);
+        let (mut vx, mut vy, mut vz) = (vx.readwrite(), vy.readwrite(), vz.readwrite());
+        let (hg, uid, a, fl, sp) = (hg.readonly(), uid.readonly(), a.readonly(), fl.readonly(), sp.readonly());
+        let (hg0, uid0, vx0, vy0, vz0) = (hg0.readonly(), uid0.readonly(), vx0.readonly(), vy0.readonly(), vz0.readonly());
+        let (thf, thn) = (thf.readonly(), thn.readonly());
+        let st = Start {
+            hg: &hg0.as_slice()?[..n0],
+            uid: &uid0.as_slice()?[..n0],
+            vx: &vx0.as_slice()?[..n0],
+            vy: &vy0.as_slice()?[..n0],
+            vz: &vz0.as_slice()?[..n0],
+        };
+        let (vxs, vys, vzs) = (vx.as_slice_mut()?, vy.as_slice_mut()?, vz.as_slice_mut()?);
+        let (hgs, uids, as_, fls, sps) = (hg.as_slice()?, uid.as_slice()?, a.as_slice()?, fl.as_slice()?, sp.as_slice()?);
+        let (thfs, thns) = (thf.as_slice()?, thn.as_slice()?);
+        let (inr, lk) = (&mut self.inertia, &self.lookup);
+        Ok(py.detach(|| inr.apply(lk, vxs, vys, vzs, hgs, uids, as_, fls, sps, n, &st, thfs, thns)))
+    }
+
+    /// Species index of the hadron made of slots m (m[2] < 0: a meson), for checks.
+    fn species_id(&self, m: [i64; 3], a: PyReadonlyArray1<'_, i64>, fl: PyReadonlyArray1<'_, i64>, sp: PyReadonlyArray1<'_, i64>) -> PyResult<i32> {
+        Ok(self.lookup.species_id(m, a.as_slice()?, fl.as_slice()?, sp.as_slice()?))
+    }
+}

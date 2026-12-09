@@ -1,0 +1,13 @@
+[package]
+name = "hepmation-physics"
+description = "Forces, integrator, thermostat and hadron inertia of the HEPmation engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hepmation-core = { path = "../hepmation-core" }
+rayon = "1"
+
+[dev-dependencies]
+serde_json = "1"

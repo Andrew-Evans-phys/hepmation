@@ -64,7 +64,7 @@ impl Species {
         Ok(s)
     }
 
-    fn flavor(&self, c: char) -> Option<usize> {
+    pub fn flavor(&self, c: char) -> Option<usize> {
         self.flavors.names.iter().position(|n| n.starts_with(c))
     }
 
@@ -118,6 +118,114 @@ impl Species {
 
     pub fn meson(&self, name: &str) -> Option<&Meson> {
         self.mesons.iter().find(|m| m.name == name)
+    }
+}
+
+/// Species lookup by quark content, as the Python engine's species_id: built
+/// once from the tables.
+#[derive(Clone, Debug)]
+pub struct Lookup {
+    nfl: usize,
+    /// baryon index by (flavor code = sum of 4^flavor, spin type)
+    bar_id: Vec<[i32; 3]>,
+    /// meson index by (quark flavor, antiquark flavor, vector)
+    mes_id: Vec<i32>,
+    /// masses in MeV
+    pub bar_m: Vec<f64>,
+    pub mes_m: Vec<f64>,
+}
+
+/// Spin type of three quarks: 2 if all spins are aligned; for three different
+/// flavors 0 if the two lighter quarks' spins are opposite, else 1; else 1.
+pub fn baryon_type(f0: i64, f1: i64, f2: i64, s0: i64, s1: i64, s2: i64) -> usize {
+    if s0 == s1 && s1 == s2 {
+        return 2;
+    }
+    if f0 != f1 && f1 != f2 && f0 != f2 {
+        let opp = if f0 > f1 && f0 > f2 {
+            s1 != s2
+        } else if f1 > f0 && f1 > f2 {
+            s0 != s2
+        } else {
+            s0 != s1
+        };
+        return if opp { 0 } else { 1 };
+    }
+    1
+}
+
+impl Lookup {
+    pub fn new(s: &Species) -> Self {
+        let nfl = s.flavors.names.len();
+        let mut bar_id = vec![[-1i32; 3]; 1 << (2 * nfl)];
+        let mut bar_m = Vec::new();
+        for (k, b) in s.baryons.iter().enumerate() {
+            let fls: Vec<usize> = b.quarks.chars().map(|c| s.flavor(c).unwrap()).collect();
+            let code: usize = fls.iter().map(|&f| 1usize << (2 * f)).sum();
+            let mut d = fls.clone();
+            d.sort();
+            d.dedup();
+            let t = b.spin_type as usize;
+            let types: Vec<usize> = match d.len() {
+                1 => vec![0, 1, 2],
+                3 => vec![t],
+                _ => if t == 1 { vec![0, 1] } else { vec![2] },
+            };
+            for tt in types {
+                bar_id[code][tt] = k as i32;
+            }
+            bar_m.push(b.mass_mev);
+        }
+        let mut mes_id = vec![-1i32; nfl * nfl * 2];
+        let mut mes_m = Vec::new();
+        for (k, m) in s.mesons.iter().enumerate() {
+            let q = s.flavor(m.quark.chars().next().unwrap()).unwrap();
+            let qb = s.flavor(m.antiquark.chars().next().unwrap()).unwrap();
+            mes_id[(q * nfl + qb) * 2 + m.spin as usize] = k as i32;
+            mes_m.push(m.mass_mev);
+        }
+        // d d-bar shares u u-bar's pi0 / rho0
+        let (u, d) = (s.flavor('u').unwrap(), s.flavor('d').unwrap());
+        for v in 0..2 {
+            mes_id[(d * nfl + d) * 2 + v] = mes_id[(u * nfl + u) * 2 + v];
+        }
+        Lookup { nfl, bar_id, mes_id, bar_m, mes_m }
+    }
+
+    /// Meson species of quark flavor q, antiquark flavor qb, spins aligned or not.
+    pub fn meson(&self, q: i64, qb: i64, aligned: bool) -> i32 {
+        self.mes_id[((q as usize) * self.nfl + qb as usize) * 2 + aligned as usize]
+    }
+
+    /// Baryon species of three quark flavors and spins.
+    pub fn baryon(&self, f: [i64; 3], s: [i64; 3]) -> i32 {
+        let code: usize = f.iter().map(|&x| 1usize << (2 * x)).sum();
+        self.bar_id[code][baryon_type(f[0], f[1], f[2], s[0], s[1], s[2])]
+    }
+
+    /// Species of the hadron made of members m (m[2] < 0 for a meson): an
+    /// index into the baryon or meson table, as the Python species_id.
+    pub fn species_id(&self, m: [i64; 3], a: &[i64], fl: &[i64], sp: &[i64]) -> i32 {
+        let g = |i: i64| i as usize;
+        if m[2] < 0 {
+            let (mut q, mut qb) = (m[0], m[1]);
+            if a[g(m[0])] == 1 && a[g(m[1])] == 0 {
+                q = m[1];
+                qb = m[0];
+            }
+            return self.meson(fl[g(q)], fl[g(qb)], sp[g(q)] == sp[g(qb)]);
+        }
+        self.baryon([fl[g(m[0])], fl[g(m[1])], fl[g(m[2])]], [sp[g(m[0])], sp[g(m[1])], sp[g(m[2])]])
+    }
+
+    /// PDG mass in E0 of the hadron made of members m.
+    pub fn species_mass(&self, m: [i64; 3], a: &[i64], fl: &[i64], sp: &[i64]) -> f64 {
+        let k = self.species_id(m, a, fl, sp) as usize;
+        if m[2] < 0 {
+            self.mes_m[k] / crate::units::E0_MEV
+        } else {
+            self.bar_m[k] / crate::units::E0_MEV
+        }
     }
 }
 
