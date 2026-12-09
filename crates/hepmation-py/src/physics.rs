@@ -8,6 +8,7 @@ use hepmation_physics::hadron::{hadron_forces, HadronParams};
 use hepmation_physics::inertia::{Inertia, Start};
 use hepmation_physics::strong::env::{Consts, Env, Fixed, St};
 use hepmation_physics::strong::flips::hadron_ac;
+use hepmation_physics::strong::kinks;
 use hepmation_physics::strong::numba_rng::NumbaRng;
 use hepmation_physics::strong::strings::{hadron_ef, Fx};
 use hepmation_physics::strong::events::{step_events, Extra, Gl, Ph};
@@ -388,6 +389,25 @@ impl Physics {
         pns[0] = phs.n;
         os[..5].copy_from_slice(&r);
         Ok(())
+    }
+
+    /// Sim.bond_step on the bonds packed in prm: which ended (energy into
+    /// the hadrons' relative motion).
+    fn bond_step<'py>(&mut self, arrs: &Bound<'py, PyDict>, n: usize, prm: PyReadonlyArray1<'py, f64>) -> PyResult<Vec<bool>> {
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        state!(arrs, n, st);
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        Ok(kinks::bond_step(&env, &mut st))
+    }
+
+    /// Sim.release_bonds: end every packed bond holding one of idx.
+    fn release_bonds<'py>(&mut self, arrs: &Bound<'py, PyDict>, n: usize, prm: PyReadonlyArray1<'py, f64>, idx: Vec<usize>) -> PyResult<Vec<bool>> {
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        state!(arrs, n, st);
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        Ok(kinks::release_bonds(&env, &mut st, &idx))
     }
 
     /// Species index of the hadron made of slots m (m[2] < 0: a meson), for checks.

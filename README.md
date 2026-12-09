@@ -21,16 +21,21 @@ engine reproduces its physics; `MODEL.md` there is the physics spec.
 
 ## Status
 
-Phase 2 of 7 (motion and forces).
+Phase 3 of 7 (strong events).
 
 - Phase 1, done: the Python engine runs on memory this crate allocates
   (`QCD_STATE=rust`), bit for bit the same as on its own arrays.
-- Phase 2: with `QCD_PHYS=rust`, the forces inside hadrons, the forces between
-  hadrons and loose color, the gluon-kink bonds, the pairwise thermostat, the
-  integrator and hadron inertia run here. One step from the same state gives the
-  Numba kernels' events and positions equal to rounding; the forces inside hadrons
-  and hadron inertia are equal bit for bit; all tests and golden statistics pass.
-  Not faster yet: while Numba and Rust share a step their thread pools compete.
+- Phase 2, done: with `QCD_PHYS=rust`, the forces inside hadrons, the forces
+  between hadrons and loose color, the gluon-kink bonds, the pairwise thermostat,
+  the integrator and hadron inertia run here.
+- Phase 3: the strong events run here too: hadron validation, string flips and
+  formation, loose-color strings (Debye-screened) and their vacuum pairs, string
+  breaking by Lund's rules, gluon exchange, annihilation into photons, and the
+  gluon kinks. The Rust side draws from Numba's own random state
+  (`strong/numba_rng.rs`), so the two engines share one random stream and are
+  compared bit for bit: the strong events and hadron inertia are equal to the
+  last bit, positions and photon momenta to rounding; all tests and golden
+  statistics pass.
 
 `cargo run --release --example bench_motion -- DIR` times one motion step on a state
 dumped from the Python engine.
