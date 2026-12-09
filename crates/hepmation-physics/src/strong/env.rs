@@ -67,6 +67,8 @@ pub struct Fixed {
     pub mes_hf: Vec<f64>,
     pub bar_hf: Vec<f64>,
     pub all: Consts,
+    /// the kernels' constant arrays (QF3, LEPTON_Q, ...), as f64
+    pub tables: HashMap<String, Vec<f64>>,
 }
 
 impl Fixed {
@@ -109,7 +111,15 @@ impl Fixed {
             mes_hf,
             bar_hf,
             all: c,
+            tables: HashMap::new(),
         }
+    }
+}
+
+impl Fixed {
+    /// A constant array of the kernels by name.
+    pub fn table(&self, k: &str) -> &[f64] {
+        self.tables.get(k).unwrap_or_else(|| panic!("kernels table {k} not handed over"))
     }
 }
 

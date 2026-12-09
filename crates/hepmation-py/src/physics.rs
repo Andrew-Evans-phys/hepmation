@@ -9,6 +9,7 @@ use hepmation_physics::inertia::{Inertia, Start};
 use hepmation_physics::strong::env::{Consts, Env, Fixed, St};
 use hepmation_physics::strong::flips::hadron_ac;
 use hepmation_physics::strong::kinks;
+use hepmation_physics::em;
 use hepmation_physics::strong::numba_rng::NumbaRng;
 use hepmation_physics::strong::strings::{hadron_ef, Fx};
 use hepmation_physics::strong::events::{step_events, Extra, Gl, Ph};
@@ -106,6 +107,33 @@ macro_rules! state {
             uid: uid.as_slice_mut()?,
             age: age.as_slice_mut()?,
         };
+    };
+}
+
+
+macro_rules! fx_state {
+    ($d:expr, $f:ident, $ns:ident) => {
+        let (fxx, fxy, fxt) = (f1($d, "fx_x")?, f1($d, "fx_y")?, f1($d, "fx_t")?);
+        let (fxc, fxk, fxn) = (i1($d, "fx_c")?, i1($d, "fx_k")?, i1($d, "fx_n")?);
+        let (mut fxx, mut fxy, mut fxt) = (fxx.readwrite(), fxy.readwrite(), fxt.readwrite());
+        let (mut fxc, mut fxk, mut fxn) = (fxc.readwrite(), fxk.readwrite(), fxn.readwrite());
+        let $ns = fxn.as_slice_mut()?;
+        let n0 = $ns[0];
+        let mut $f = Fx { x: fxx.as_slice_mut()?, y: fxy.as_slice_mut()?, t: fxt.as_slice_mut()?, c: fxc.as_slice_mut()?,
+                          k: fxk.as_slice_mut()?, n: n0 };
+    };
+}
+
+macro_rules! ph_state {
+    ($d:expr, $p:ident, $ns:ident) => {
+        let (px, py, pz) = (f1($d, "ph_x")?, f1($d, "ph_y")?, f1($d, "ph_z")?);
+        let (ppx, ppy, ppz, pt, pn) = (f1($d, "ph_px")?, f1($d, "ph_py")?, f1($d, "ph_pz")?, f1($d, "ph_t")?, i1($d, "ph_n")?);
+        let (mut px, mut py, mut pz) = (px.readwrite(), py.readwrite(), pz.readwrite());
+        let (mut ppx, mut ppy, mut ppz, mut pt, mut pn) = (ppx.readwrite(), ppy.readwrite(), ppz.readwrite(), pt.readwrite(), pn.readwrite());
+        let $ns = pn.as_slice_mut()?;
+        let n0 = $ns[0];
+        let mut $p = Ph { x: px.as_slice_mut()?, y: py.as_slice_mut()?, z: pz.as_slice_mut()?, px: ppx.as_slice_mut()?,
+                          py: ppy.as_slice_mut()?, pz: ppz.as_slice_mut()?, t: pt.as_slice_mut()?, n: n0 };
     };
 }
 
@@ -250,9 +278,12 @@ impl Physics {
 
     /// kernels.py's constants and prm offsets (a dict of name -> number),
     /// the color arrows and the hyperfine tables, for the strong events.
+    #[pyo3(signature = (consts, cvx, cvy, mes_hf, bar_hf, tables=None))]
     fn set_constants(&mut self, consts: std::collections::HashMap<String, f64>, cvx: [f64; 3], cvy: [f64; 3],
-                     mes_hf: Vec<f64>, bar_hf: Vec<f64>) {
-        self.fixed = Some(Fixed::new(Consts(consts), cvx, cvy, mes_hf, bar_hf));
+                     mes_hf: Vec<f64>, bar_hf: Vec<f64>, tables: Option<std::collections::HashMap<String, Vec<f64>>>) {
+        let mut f = Fixed::new(Consts(consts), cvx, cvy, mes_hf, bar_hf);
+        f.tables = tables.unwrap_or_default();
+        self.fixed = Some(f);
     }
 
     /// hadron_kernel sections A-C (validate, flips, formation) on the first n
@@ -408,6 +439,29 @@ impl Physics {
         let prm = prm.as_slice()?;
         let env = Env { prm, k: fixed, lk: &self.lookup };
         Ok(kinks::release_bonds(&env, &mut st, &idx))
+    }
+
+    /// kernels.photon_kernel: move photons, absorption by hadrons, escape.
+    /// ev holds ph_* and fx_*; out <- [absorbed, escaped].
+    #[allow(clippy::too_many_arguments)]
+    fn photon_step<'py>(&mut self, arrs: &Bound<'py, PyDict>, ev: &Bound<'py, PyDict>, n: usize, prm: PyReadonlyArray1<'py, f64>,
+                        out: &Bound<'py, PyArray1<i64>>, dt: f64, rng_addr: usize) -> PyResult<()> {
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        state!(arrs, n, st);
+        fx_state!(ev, fxs, fxn_s);
+        ph_state!(ev, phs, pn_s);
+        let mut ow = out.readwrite();
+        let os = ow.as_slice_mut()?;
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        // SAFETY: as in hadron_ac
+        let mut rng = unsafe { NumbaRng::from_addr(rng_addr) };
+        let r = em::photons::photon_step(&env, &mut st, &mut rng, &mut phs, &mut fxs, dt);
+        fxn_s[0] = fxs.n;
+        pn_s[0] = phs.n;
+        os[0] = r[0];
+        os[1] = r[1];
+        Ok(())
     }
 
     /// Species index of the hadron made of slots m (m[2] < 0: a meson), for checks.
