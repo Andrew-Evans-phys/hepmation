@@ -8,6 +8,7 @@
 
 pub mod energy;
 pub mod env;
+pub mod events;
 pub mod flips;
 pub mod kinematics;
 pub mod numba_rng;

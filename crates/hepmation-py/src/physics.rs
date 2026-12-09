@@ -10,6 +10,7 @@ use hepmation_physics::strong::env::{Consts, Env, Fixed, St};
 use hepmation_physics::strong::flips::hadron_ac;
 use hepmation_physics::strong::numba_rng::NumbaRng;
 use hepmation_physics::strong::strings::{hadron_ef, Fx};
+use hepmation_physics::strong::events::{step_events, Extra, Gl, Ph};
 use hepmation_physics::motion::{Motion, MotionParams, Particles};
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::PyKeyError;
@@ -334,6 +335,58 @@ impl Physics {
         }
         eos[0] = r.eo[0];
         eos[1] = r.eo[1];
+        Ok(())
+    }
+
+    /// The random events of one step (kernels.step_events, string-flip
+    /// model) on the force pass's candidates. ev holds near, nearJ, gl_*,
+    /// fx_*, ph_*, thf, thn by their Sim names (without self.); out <-
+    /// [new n, exchanges, pairs, annihilations, nothing removed].
+    #[allow(clippy::too_many_arguments)]
+    fn step_events<'py>(&mut self, arrs: &Bound<'py, PyDict>, ev: &Bound<'py, PyDict>, n: usize, prm: PyReadonlyArray1<'py, f64>,
+                        uidc: &Bound<'py, PyArray1<i64>>, out: &Bound<'py, PyArray1<i64>>,
+                        cand_i: PyReadonlyArray1<'py, i64>, cand_j: PyReadonlyArray1<'py, i64>, cand_f: PyReadonlyArray1<'py, u8>,
+                        dt: f64, rng_addr: usize) -> PyResult<()> {
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        state!(arrs, n, st);
+        let mut uw = uidc.readwrite();
+        let us = uw.as_slice_mut()?;
+        let mut ow = out.readwrite();
+        let os = ow.as_slice_mut()?;
+        let near = f1(ev, "near")?;
+        let near_j = i1(ev, "nearJ")?;
+        let (thf, thn) = (f2(ev, "thf")?, f2(ev, "thn")?);
+        let (mut near, near_j, mut thf, mut thn) = (near.readwrite(), near_j.readonly(), thf.readwrite(), thn.readwrite());
+        let (ga, gb, gt, gca, gcb, gn) = (i1(ev, "gl_a")?, i1(ev, "gl_b")?, f1(ev, "gl_t")?, i1(ev, "gl_ca")?, i1(ev, "gl_cb")?, i1(ev, "gl_n")?);
+        let (mut ga, mut gb, mut gt, mut gca, mut gcb, mut gn) = (ga.readwrite(), gb.readwrite(), gt.readwrite(), gca.readwrite(), gcb.readwrite(), gn.readwrite());
+        let (fxx, fxy, fxt) = (f1(ev, "fx_x")?, f1(ev, "fx_y")?, f1(ev, "fx_t")?);
+        let (fxc, fxk, fxn) = (i1(ev, "fx_c")?, i1(ev, "fx_k")?, i1(ev, "fx_n")?);
+        let (mut fxx, mut fxy, mut fxt) = (fxx.readwrite(), fxy.readwrite(), fxt.readwrite());
+        let (mut fxc, mut fxk, mut fxn) = (fxc.readwrite(), fxk.readwrite(), fxn.readwrite());
+        let (px, py, pz) = (f1(ev, "ph_x")?, f1(ev, "ph_y")?, f1(ev, "ph_z")?);
+        let (ppx, ppy, ppz, pt, pn) = (f1(ev, "ph_px")?, f1(ev, "ph_py")?, f1(ev, "ph_pz")?, f1(ev, "ph_t")?, i1(ev, "ph_n")?);
+        let (mut px, mut py, mut pz) = (px.readwrite(), py.readwrite(), pz.readwrite());
+        let (mut ppx, mut ppy, mut ppz, mut pt, mut pn) = (ppx.readwrite(), ppy.readwrite(), ppz.readwrite(), pt.readwrite(), pn.readwrite());
+        let gns = gn.as_slice_mut()?;
+        let fxns = fxn.as_slice_mut()?;
+        let pns = pn.as_slice_mut()?;
+        let mut exs = Extra { near: near.as_slice_mut()?, near_j: near_j.as_slice()?, thf: thf.as_slice_mut()?, thn: thn.as_slice_mut()? };
+        let mut gls = Gl { a: ga.as_slice_mut()?, b: gb.as_slice_mut()?, t: gt.as_slice_mut()?, ca: gca.as_slice_mut()?, cb: gcb.as_slice_mut()?, n: gns[0] };
+        let mut fxs = Fx { x: fxx.as_slice_mut()?, y: fxy.as_slice_mut()?, t: fxt.as_slice_mut()?, c: fxc.as_slice_mut()?, k: fxk.as_slice_mut()?, n: fxns[0] };
+        let mut phs = Ph { x: px.as_slice_mut()?, y: py.as_slice_mut()?, z: pz.as_slice_mut()?, px: ppx.as_slice_mut()?, py: ppy.as_slice_mut()?,
+                           pz: ppz.as_slice_mut()?, t: pt.as_slice_mut()?, n: pns[0] };
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        let mut uv = us[0];
+        // SAFETY: as in hadron_ac
+        let mut rng = unsafe { NumbaRng::from_addr(rng_addr) };
+        let r = step_events(&env, &mut st, &mut rng, &mut exs, &mut gls, &mut fxs, &mut phs, &mut uv,
+                            cand_i.as_slice()?, cand_j.as_slice()?, cand_f.as_slice()?, dt);
+        us[0] = uv;
+        gns[0] = gls.n;
+        fxns[0] = fxs.n;
+        pns[0] = phs.n;
+        os[..5].copy_from_slice(&r);
         Ok(())
     }
 
