@@ -5,7 +5,6 @@
 HEPmation makes animated visual aids of QCD and particle-physics processes, in the
 spirit of manim. Underneath is a classical simulation of color-charged quarks:
 strings, string breaking, hadrons, nuclei, photons, leptons, decays and a collider.
-Everything on screen comes from that simulation, nothing is scripted.
 
 This repository is the Rust rebuild of the engine. The Python version (Numba
 kernels, Qt app, scene director) is the reference implementation until the Rust
