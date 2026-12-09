@@ -1,0 +1,15 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "hepmation"
+description = "HEPmation: animated visual aids of QCD and particle-physics processes, from a classical simulation (Rust engine)"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = ["numpy>=2.0"]
+dynamic = ["version"]
+
+[tool.maturin]
+module-name = "hepmation"
+features = ["pyo3/extension-module"]

@@ -1,0 +1,15 @@
+[package]
+name = "hepmation-py"
+description = "Python bindings of the HEPmation engine (module hepmation)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "hepmation"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+hepmation-core = { path = "../hepmation-core" }
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"] }
+numpy = "0.30"
