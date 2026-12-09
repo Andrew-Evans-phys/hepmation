@@ -1,4 +1,4 @@
-# Color Charge Life: the physics model
+# HEPmation: the physics model
 
 This is the project's living reference. It describes the model exactly as the code
 runs it now, and it is updated in the same change as any change to the physics, the
