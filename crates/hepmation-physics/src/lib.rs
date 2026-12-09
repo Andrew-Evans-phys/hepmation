@@ -4,6 +4,7 @@
 //! replaces; while the port runs, both engines must agree.
 
 pub mod cells;
+pub mod hadron;
 pub mod inertia;
 pub mod motion;
 pub mod pymath;

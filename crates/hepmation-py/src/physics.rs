@@ -4,9 +4,10 @@
 //! while the physics runs.
 
 use hepmation_core::species::{Lookup, Species};
+use hepmation_physics::hadron::{hadron_forces, HadronParams};
 use hepmation_physics::inertia::{Inertia, Start};
 use hepmation_physics::motion::{Motion, MotionParams, Particles};
-use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
+use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::PyKeyError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -68,13 +69,19 @@ pub struct Physics {
     motion: Motion,
     inertia: Inertia,
     lookup: Lookup,
+    hadron: HadronParams,
 }
 
 #[pymethods]
 impl Physics {
     #[new]
     fn new() -> Self {
-        Physics { motion: Motion::new(), inertia: Inertia::new(), lookup: Lookup::new(&Species::builtin()) }
+        Physics {
+            motion: Motion::new(),
+            inertia: Inertia::new(),
+            lookup: Lookup::new(&Species::builtin()),
+            hadron: HadronParams::default(),
+        }
     }
 
     /// One step of forces and motion for the first n quarks (string-flip
@@ -156,6 +163,51 @@ impl Physics {
         let (thfs, thns) = (thf.as_slice()?, thn.as_slice()?);
         let (inr, lk) = (&mut self.inertia, &self.lookup);
         Ok(py.detach(|| inr.apply(lk, vxs, vys, vzs, hgs, uids, as_, fls, sps, n, &st, thfs, thns)))
+    }
+
+    /// The hyperfine coefficient (E0) of every meson and baryon species
+    /// (kernels.MES_HF, BAR_HF), needed by hadron_forces.
+    fn set_hyperfine(&mut self, mes_hf: Vec<f64>, bar_hf: Vec<f64>) -> PyResult<()> {
+        if mes_hf.len() != self.lookup.mes_m.len() || bar_hf.len() != self.lookup.bar_m.len() {
+            return Err(pyo3::exceptions::PyValueError::new_err("hyperfine tables do not match the species tables"));
+        }
+        self.hadron.mes_hf = mes_hf;
+        self.hadron.bar_hf = bar_hf;
+        Ok(())
+    }
+
+    /// The forces inside hadrons (kernels.hadron_kernel section D). hm: the
+    /// hadrons' members (rows of 3, -1 for none), first nh rows. prm: W H D
+    /// sigmaS ac zp EPS_Q2 DMIN2 R_HFS RC_HF4.
+    fn hadron_forces(&mut self, py: Python<'_>, arrs: &Bound<'_, PyDict>, hm: PyReadonlyArray2<'_, i64>, nh: usize,
+                     prm: &Bound<'_, PyDict>, dt: f64) -> PyResult<()> {
+        if self.hadron.mes_hf.is_empty() {
+            return Err(pyo3::exceptions::PyRuntimeError::new_err("call set_hyperfine first"));
+        }
+        let hp = &mut self.hadron;
+        hp.w = get(prm, "W")?;
+        hp.h = get(prm, "H")?;
+        hp.d = get(prm, "D")?;
+        hp.sig = get(prm, "sigmaS")?;
+        hp.ac = get(prm, "ac")?;
+        hp.zp = get(prm, "zp")?;
+        hp.eps_q2 = get(prm, "EPS_Q2")?;
+        hp.dmin2 = get(prm, "DMIN2")?;
+        hp.r_hfs = get(prm, "R_HFS")?;
+        hp.rc_hf4 = get(prm, "RC_HF4")?;
+        let rows: Vec<[i64; 3]> = hm.as_slice()?.chunks_exact(3).take(nh).map(|r| [r[0], r[1], r[2]]).collect();
+        let (x, y, z) = (f1(arrs, "x")?, f1(arrs, "y")?, f1(arrs, "z")?);
+        let (vx, vy, vz) = (f1(arrs, "vx")?, f1(arrs, "vy")?, f1(arrs, "vz")?);
+        let (a, fl, sp) = (i1(arrs, "a")?, i1(arrs, "fl")?, i1(arrs, "sp")?);
+        let (x, y, z) = (x.readonly(), y.readonly(), z.readonly());
+        let (mut vx, mut vy, mut vz) = (vx.readwrite(), vy.readwrite(), vz.readwrite());
+        let (a, fl, sp) = (a.readonly(), fl.readonly(), sp.readonly());
+        let (xs, ys, zs) = (x.as_slice()?, y.as_slice()?, z.as_slice()?);
+        let (vxs, vys, vzs) = (vx.as_slice_mut()?, vy.as_slice_mut()?, vz.as_slice_mut()?);
+        let (as_, fls, sps) = (a.as_slice()?, fl.as_slice()?, sp.as_slice()?);
+        let (hp, lk) = (&self.hadron, &self.lookup);
+        py.detach(|| hadron_forces(hp, lk, &rows, xs, ys, zs, vxs, vys, vzs, as_, fls, sps, dt));
+        Ok(())
     }
 
     /// Species index of the hadron made of slots m (m[2] < 0: a meson), for checks.

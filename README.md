@@ -15,22 +15,22 @@ engine reproduces its physics; `MODEL.md` there is the physics spec.
 | Path | What |
 | --- | --- |
 | `crates/hepmation-core` | units, permanent ids, counter-based random numbers (Philox4x64-10), periodic neighbor grid, species tables, particle state |
-| `crates/hepmation-physics` | forces between quarks, gluon-kink bonds, pairwise thermostat, integrator, hadron inertia |
+| `crates/hepmation-physics` | forces between quarks and inside hadrons, gluon-kink bonds, pairwise thermostat, integrator, hadron inertia |
 | `crates/hepmation-py` | Python module `hepmation` (PyO3, built with maturin) |
 | `data/species.toml` | baryons, mesons, leptons (generated from the Python engine by `tools/export_tables.py`) |
 
 ## Status
 
-Phase 2 of 7 (motion and forces), in progress.
+Phase 2 of 7 (motion and forces).
 
 - Phase 1, done: the Python engine runs on memory this crate allocates
   (`QCD_STATE=rust`), bit for bit the same as on its own arrays.
-- Phase 2: with `QCD_PHYS=rust`, the forces between hadrons and loose color, the
-  gluon-kink bonds, the pairwise thermostat, the integrator and hadron inertia run
-  here. One step from the same state gives the Numba kernels' events and positions
-  equal to rounding; hadron inertia is equal bit for bit; all tests and golden
-  statistics pass. Still to port in this phase: the forces inside hadrons (the
-  Python engine's `hadron_kernel`).
+- Phase 2: with `QCD_PHYS=rust`, the forces inside hadrons, the forces between
+  hadrons and loose color, the gluon-kink bonds, the pairwise thermostat, the
+  integrator and hadron inertia run here. One step from the same state gives the
+  Numba kernels' events and positions equal to rounding; the forces inside hadrons
+  and hadron inertia are equal bit for bit; all tests and golden statistics pass.
+  Not faster yet: while Numba and Rust share a step their thread pools compete.
 
 `cargo run --release --example bench_motion -- DIR` times one motion step on a state
 dumped from the Python engine.
