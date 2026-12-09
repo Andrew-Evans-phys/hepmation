@@ -45,7 +45,7 @@ pub struct Extra<'a> {
 const MAXEV: usize = 12;
 
 #[allow(clippy::too_many_arguments)]
-fn boost_dir(mut qx: f64, mut qy: f64, mut qz: f64, k: f64, bx: f64, by: f64, bz: f64, b: f64, g: f64) -> (f64, f64, f64) {
+pub fn boost_dir(mut qx: f64, mut qy: f64, mut qz: f64, k: f64, bx: f64, by: f64, bz: f64, b: f64, g: f64) -> (f64, f64, f64) {
     if b > 1e-12 {
         let (nx, ny, nz) = (bx / b, by / b, bz / b);
         let par = qx * nx + qy * ny + qz * nz;
@@ -59,7 +59,7 @@ fn boost_dir(mut qx: f64, mut qy: f64, mut qz: f64, k: f64, bx: f64, by: f64, bz
 
 /// kernels.emit_photon_pair_rel
 #[allow(clippy::too_many_arguments)]
-fn emit_photon_pair_rel(ph: &mut Ph, rng: &mut NumbaRng, c: f64, x0: f64, y0: f64, z0: f64, px: f64, py: f64, pz: f64, mut en: f64, w: f64, h: f64, d: f64) {
+pub fn emit_photon_pair_rel(ph: &mut Ph, rng: &mut NumbaRng, c: f64, x0: f64, y0: f64, z0: f64, px: f64, py: f64, pz: f64, mut en: f64, w: f64, h: f64, d: f64) {
     let cap = ph.x.len() as i64;
     let pm = (px * px + py * py + pz * pz).sqrt();
     if en < pm * c * 1.000001 {
@@ -83,6 +83,27 @@ fn emit_photon_pair_rel(ph: &mut Ph, rng: &mut NumbaRng, c: f64, x0: f64, y0: f6
         ph.px[p] = qx;
         ph.py[p] = qy;
         ph.pz[p] = qz;
+        ph.t[p] = 0.0;
+        ph.n += 1;
+    }
+}
+
+/// kernels.emit_photon_pair: q q-bar -> two photons with momenta P/2 +- E u.
+#[allow(clippy::too_many_arguments)]
+pub fn emit_photon_pair(ph: &mut Ph, rng: &mut NumbaRng, x0: f64, y0: f64, z0: f64, px: f64, py: f64, pz: f64, en: f64, w: f64, h: f64, d: f64) {
+    let cap = ph.x.len() as i64;
+    let (ux, uy, uz) = rand_dir(rng, d);
+    for sgn in [1.0, -1.0] {
+        if ph.n >= cap {
+            break;
+        }
+        let p = ph.n as usize;
+        ph.x[p] = pymod(x0 + sgn * 2.0 * ux, w);
+        ph.y[p] = pymod(y0 + sgn * 2.0 * uy, h);
+        ph.z[p] = modz(z0 + sgn * 2.0 * uz, d);
+        ph.px[p] = 0.5 * px + sgn * en * ux;
+        ph.py[p] = 0.5 * py + sgn * en * uy;
+        ph.pz[p] = 0.5 * pz + sgn * en * uz;
         ph.t[p] = 0.0;
         ph.n += 1;
     }

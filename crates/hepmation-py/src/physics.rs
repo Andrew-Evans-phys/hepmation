@@ -10,6 +10,7 @@ use hepmation_physics::strong::env::{Consts, Env, Fixed, St};
 use hepmation_physics::strong::flips::hadron_ac;
 use hepmation_physics::strong::kinks;
 use hepmation_physics::em;
+use hepmation_physics::em::leptons::Lep;
 use hepmation_physics::strong::numba_rng::NumbaRng;
 use hepmation_physics::strong::strings::{hadron_ef, Fx};
 use hepmation_physics::strong::events::{step_events, Extra, Gl, Ph};
@@ -134,6 +135,19 @@ macro_rules! ph_state {
         let n0 = $ns[0];
         let mut $p = Ph { x: px.as_slice_mut()?, y: py.as_slice_mut()?, z: pz.as_slice_mut()?, px: ppx.as_slice_mut()?,
                           py: ppy.as_slice_mut()?, pz: ppz.as_slice_mut()?, t: pt.as_slice_mut()?, n: n0 };
+    };
+}
+
+macro_rules! lep_state {
+    ($d:expr, $l:ident, $ns:ident) => {
+        let (lx, ly, lz) = (f1($d, "lx")?, f1($d, "ly")?, f1($d, "lz")?);
+        let (lvx, lvy, lvz, lk, ln) = (f1($d, "lvx")?, f1($d, "lvy")?, f1($d, "lvz")?, i1($d, "lk")?, i1($d, "ln")?);
+        let (mut lx, mut ly, mut lz) = (lx.readwrite(), ly.readwrite(), lz.readwrite());
+        let (mut lvx, mut lvy, mut lvz, mut lk, mut ln) = (lvx.readwrite(), lvy.readwrite(), lvz.readwrite(), lk.readwrite(), ln.readwrite());
+        let $ns = ln.as_slice_mut()?;
+        let n0 = $ns[0];
+        let mut $l = Lep { x: lx.as_slice_mut()?, y: ly.as_slice_mut()?, z: lz.as_slice_mut()?, vx: lvx.as_slice_mut()?,
+                           vy: lvy.as_slice_mut()?, vz: lvz.as_slice_mut()?, k: lk.as_slice_mut()?, n: n0 };
     };
 }
 
@@ -461,6 +475,29 @@ impl Physics {
         pn_s[0] = phs.n;
         os[0] = r[0];
         os[1] = r[1];
+        Ok(())
+    }
+
+    /// kernels.lepton_kernel. ev holds lx .. lk, ln, ph_*, fx_*; out is
+    /// kernels' lout.
+    #[allow(clippy::too_many_arguments)]
+    fn lepton_step<'py>(&mut self, arrs: &Bound<'py, PyDict>, ev: &Bound<'py, PyDict>, n: usize, prm: PyReadonlyArray1<'py, f64>,
+                        out: &Bound<'py, PyArray1<i64>>, dt: f64, rng_addr: usize) -> PyResult<()> {
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        state!(arrs, n, st);
+        fx_state!(ev, fxs, fxn_s);
+        ph_state!(ev, phs, pn_s);
+        lep_state!(ev, lep, ln_s);
+        let mut ow = out.readwrite();
+        let os = ow.as_slice_mut()?;
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        // SAFETY: as in hadron_ac
+        let mut rng = unsafe { NumbaRng::from_addr(rng_addr) };
+        em::leptons::lepton_step(&env, &mut st, &mut rng, &mut lep, &mut phs, &mut fxs, os, dt);
+        fxn_s[0] = fxs.n;
+        pn_s[0] = phs.n;
+        ln_s[0] = lep.n;
         Ok(())
     }
 
