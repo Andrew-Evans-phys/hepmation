@@ -15,8 +15,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace --exclude hepmation-py
 
+  # Wheels build alongside the tests so a slow runner on one OS does not hold
+  # back the others. macos-13 (Intel) runners are retired: the Intel Mac wheel
+  # is cross-compiled on Apple silicon.
   wheels:
-    needs: test
     strategy:
       matrix:
         include:
@@ -24,7 +26,7 @@ jobs:
             target: x86_64
           - os: macos-latest
             target: aarch64
-          - os: macos-13
+          - os: macos-latest
             target: x86_64
           - os: ubuntu-latest
             target: x86_64
