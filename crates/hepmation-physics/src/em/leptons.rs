@@ -188,7 +188,7 @@ fn near_opposite(rng: &mut NumbaRng, ex: f64, ey: f64, ez: f64, ang: f64, d: f64
 
 /// kernels.emit_photons3_rel: ortho-positronium's three photons.
 #[allow(clippy::too_many_arguments)]
-fn emit_photons3_rel(ph: &mut Ph, rng: &mut NumbaRng, c: f64, x0: f64, y0: f64, z0: f64, px: f64, py: f64, pz: f64, mut en: f64, w: f64, h: f64, d: f64) {
+pub fn emit_photons3_rel(ph: &mut Ph, rng: &mut NumbaRng, c: f64, x0: f64, y0: f64, z0: f64, px: f64, py: f64, pz: f64, mut en: f64, w: f64, h: f64, d: f64) {
     let cap = ph.x.len() as i64;
     let pm = (px * px + py * py + pz * pz).sqrt();
     if en < pm * c * 1.000001 {

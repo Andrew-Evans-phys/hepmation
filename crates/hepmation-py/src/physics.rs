@@ -546,6 +546,58 @@ impl Physics {
         Ok(ncl)
     }
 
+    /// Atoms.step in two parts around the bound muons' decays (Python until
+    /// phase 5): part "a" releases, captures, emits, screens and annihilates;
+    /// part "b" moves atomic photons and lets nuclear photons ionize. nuc holds
+    /// the nuclei (x y z Z r) and member quarks (mu mk mi); be rows are
+    /// [uid, n, l, angle, x, y, z, kind], ap rows [x, y, ux, uy, eV, age, src,
+    /// z, uz]. np_addr is numpy's legacy random state laid out as Numba's.
+    /// Returns (be, ap, [lines, absorbed, ionized, escaped, ee_ann]).
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn atoms_step<'py>(&mut self, part: &str, arrs: &Bound<'py, PyDict>, ev: &Bound<'py, PyDict>, n: usize,
+                       prm: PyReadonlyArray1<'py, f64>, nuc: &Bound<'py, PyDict>, be: Vec<Vec<f64>>, ap: Vec<Vec<f64>>,
+                       dt: f64, rng_addr: usize, np_addr: usize) -> PyResult<(Vec<Vec<f64>>, Vec<Vec<f64>>, [i64; 5])> {
+        use hepmation_physics::em::atoms::{APh, Atoms, Bound as BL, Nuc, Nuclei};
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        state!(arrs, n, st);
+        ph_state!(ev, phs, pn_s);
+        lep_state!(ev, lep, ln_s);
+        let (nx, ny, nz, nr) = (f1(nuc, "x")?, f1(nuc, "y")?, f1(nuc, "z")?, f1(nuc, "r")?);
+        let (nzc, mu, mk, mi) = (i1(nuc, "Z")?, i1(nuc, "mu")?, i1(nuc, "mk")?, i1(nuc, "mi")?);
+        let (nx, ny, nz, nr, nzc) = (nx.readonly(), ny.readonly(), nz.readonly(), nr.readonly(), nzc.readonly());
+        let (mu, mk, mi) = (mu.readonly(), mk.readonly(), mi.readonly());
+        let (nx, ny, nz, nr, nzc) = (nx.as_slice()?, ny.as_slice()?, nz.as_slice()?, nr.as_slice()?, nzc.as_slice()?);
+        let nuclei = Nuclei {
+            nuc: (0..nx.len()).map(|k| Nuc { x: nx[k], y: ny[k], z: nz[k], zc: nzc[k], r: nr[k] }).collect(),
+            mu: mu.as_slice()?,
+            mk: mk.as_slice()?,
+            mi: mi.as_slice()?,
+        };
+        let mut at = Atoms::default();
+        for r in &be {
+            at.next_id += 1;
+            at.be.push(BL { id: at.next_id, uid: r[0] as i64, n: r[1] as i64, l: r[2] as i64, ang: r[3], x: r[4], y: r[5],
+                            z: r[6], kd: r[7] as i64 });
+        }
+        at.ap = ap.iter().map(|r| APh { x: r[0], y: r[1], ux: r[2], uy: r[3], ev: r[4], age: r[5], src: r[6] as i64,
+                                       z: r[7], uz: r[8] }).collect();
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        // SAFETY: both addresses point at live rnd_state_t layouts owned by the caller
+        let mut rng = unsafe { NumbaRng::from_addr(rng_addr) };
+        let mut npr = unsafe { NumbaRng::from_addr(np_addr) };
+        match part {
+            "a" => em::atoms::step_a(&env, &mut st, &mut npr, &mut rng, &mut at, &nuclei, &mut lep, &mut phs, dt),
+            "b" => em::atoms::step_b(&env, &mut npr, &mut at, &nuclei, &mut lep, &mut phs, dt),
+            _ => return Err(pyo3::exceptions::PyValueError::new_err("part is 'a' or 'b'")),
+        }
+        pn_s[0] = phs.n;
+        ln_s[0] = lep.n;
+        let be_out = at.be.iter().map(|b| vec![b.uid as f64, b.n as f64, b.l as f64, b.ang, b.x, b.y, b.z, b.kd as f64]).collect();
+        let ap_out = at.ap.iter().map(|p| vec![p.x, p.y, p.ux, p.uy, p.ev, p.age, p.src as f64, p.z, p.uz]).collect();
+        Ok((be_out, ap_out, [at.lines, at.absorbed, at.ionized, at.escaped, at.ee_ann]))
+    }
+
     /// Species index of the hadron made of slots m (m[2] < 0: a meson), for checks.
     fn species_id(&self, m: [i64; 3], a: PyReadonlyArray1<'_, i64>, fl: PyReadonlyArray1<'_, i64>, sp: PyReadonlyArray1<'_, i64>) -> PyResult<i32> {
         Ok(self.lookup.species_id(m, a.as_slice()?, fl.as_slice()?, sp.as_slice()?))

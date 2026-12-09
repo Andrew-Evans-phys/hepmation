@@ -77,6 +77,51 @@ pub fn modz(z: f64, depth: f64) -> f64 {
     }
 }
 
+/// numpy's sum of a contiguous float64 array (its pairwise summation: eight
+/// running sums per block of at most 128, larger arrays split in halves at a
+/// multiple of 8), so sums match `arr.sum()` to the last bit.
+pub fn np_sum(a: &[f64]) -> f64 {
+    let n = a.len();
+    if n < 8 {
+        let mut res = 0.0;
+        for &v in a {
+            res += v;
+        }
+        res
+    } else if n <= 128 {
+        let mut r = [0.0f64; 8];
+        r.copy_from_slice(&a[..8]);
+        let m = n - n % 8;
+        let mut i = 8;
+        while i < m {
+            for j in 0..8 {
+                r[j] += a[i + j];
+            }
+            i += 8;
+        }
+        let mut res = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+        while i < n {
+            res += a[i];
+            i += 1;
+        }
+        res
+    } else {
+        let mut n2 = n / 2;
+        n2 -= n2 % 8;
+        np_sum(&a[..n2]) + np_sum(&a[n2..])
+    }
+}
+
+/// The C library's pow, kept opaque so the compiler cannot turn pow(x, 2)
+/// into x * x (CPython's and numpy's scalar `**` call it).
+pub fn cpow(x: f64, y: f64) -> f64 {
+    extern "C" {
+        fn pow(x: f64, y: f64) -> f64;
+    }
+    // SAFETY: a pure libm function
+    unsafe { pow(x, std::hint::black_box(y)) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

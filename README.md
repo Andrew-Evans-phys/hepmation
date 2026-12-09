@@ -50,8 +50,11 @@ Phase 4 of 7 (nuclear and electromagnetic).
   the pion processes (nuclear force, drawn pion exchange, hadron Coulomb, pion
   absorption, Delta, pi0, M1 and E1 decays) run here, with the same random
   stream: random state and integer arrays equal, velocities and photon momenta
-  to rounding. Still in Python: the atomic layer (bound electrons, atomic
-  photons) and the drawn virtual photons.
+  to rounding. The atomic layer (capture into shell levels, emission,
+  screening, annihilation of bound leptons, atomic photons) runs here too and
+  matches the Python layer bit for bit, drawing from numpy's legacy stream as
+  it does. Still in Python: bound muon decay (phase 5, with the weak decays)
+  and the drawn virtual photons (phase 6, with the renderer).
 
 `cargo run --release --example bench_motion -- DIR` times one motion step on a state
 dumped from the Python engine.
