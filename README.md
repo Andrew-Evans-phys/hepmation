@@ -30,7 +30,7 @@ must match (see Status).
 
 ## Status
 
-Phase 3 of 7 (strong events).
+Phase 4 of 7 (nuclear and electromagnetic).
 
 - Phase 1, done: the Python engine runs on memory this crate allocates
   (`QCD_STATE=rust`), bit for bit the same as on its own arrays.
@@ -45,6 +45,13 @@ Phase 3 of 7 (strong events).
   compared bit for bit: the strong events and hadron inertia are equal to the
   last bit, positions and photon momenta to rounding; all tests and golden
   statistics pass.
+- Phase 4, in progress: photons (absorption by hadrons, escape), leptons
+  (forces, Compton scattering, positronium, e+e- annihilation, muon decay) and
+  the pion processes (nuclear force, drawn pion exchange, hadron Coulomb, pion
+  absorption, Delta, pi0, M1 and E1 decays) run here, with the same random
+  stream: random state and integer arrays equal, velocities and photon momenta
+  to rounding. Still in Python: the atomic layer (bound electrons, atomic
+  photons) and the drawn virtual photons.
 
 `cargo run --release --example bench_motion -- DIR` times one motion step on a state
 dumped from the Python engine.
