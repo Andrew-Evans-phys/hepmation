@@ -11,3 +11,4 @@ pub mod env;
 pub mod flips;
 pub mod kinematics;
 pub mod numba_rng;
+pub mod strings;

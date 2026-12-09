@@ -9,6 +9,7 @@ use hepmation_physics::inertia::{Inertia, Start};
 use hepmation_physics::strong::env::{Consts, Env, Fixed, St};
 use hepmation_physics::strong::flips::hadron_ac;
 use hepmation_physics::strong::numba_rng::NumbaRng;
+use hepmation_physics::strong::strings::{hadron_ef, Fx};
 use hepmation_physics::motion::{Motion, MotionParams, Particles};
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::PyKeyError;
@@ -274,6 +275,66 @@ impl Physics {
         let flat: Vec<i64> = g.hm.iter().flat_map(|r| r.iter().copied()).collect();
         let arr = numpy::ndarray::Array2::from_shape_vec((g.hm.len(), 3), flat).unwrap();
         Ok((arr.into_pyarray(py), g.nh, g.nflip, g.nform))
+    }
+
+    /// hadron_kernel sections E-F (strings on loose color, vacuum pairs,
+    /// string breaking) after hadron_ac and the forces. fx holds the flash
+    /// arrays (fx_x, fx_y, fx_t, fx_c, fx_k, fx_n); out <- [new n, flips,
+    /// formed, breaks, vacuum pairs], eo <- [loose-string energy, mean
+    /// screening length].
+    #[allow(clippy::too_many_arguments)]
+    fn hadron_ef<'py>(&mut self, arrs: &Bound<'py, PyDict>, n: usize, prm: PyReadonlyArray1<'py, f64>,
+                      hc: &Bound<'py, PyArray1<i64>>, uidc: &Bound<'py, PyArray1<i64>>, fx: &Bound<'py, PyDict>,
+                      out: &Bound<'py, PyArray1<i64>>, eo: &Bound<'py, PyArray1<f64>>,
+                      hm: PyReadonlyArray2<'py, i64>, nh: usize, nflip: i64, nform: i64, dt: f64, rng_addr: usize)
+                      -> PyResult<()> {
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        let mut outw = out.readwrite();
+        let outs = outw.as_slice_mut()?;
+        let mut eow = eo.readwrite();
+        let eos = eow.as_slice_mut()?;
+        if n == 0 {
+            return Ok(());
+        }
+        state!(arrs, n, st);
+        let mut hcw = hc.readwrite();
+        let hcs = hcw.as_slice_mut()?;
+        let mut uw = uidc.readwrite();
+        let us = uw.as_slice_mut()?;
+        let (fxx, fxy, fxt) = (f1(fx, "fx_x")?, f1(fx, "fx_y")?, f1(fx, "fx_t")?);
+        let (fxc, fxk, fxn) = (i1(fx, "fx_c")?, i1(fx, "fx_k")?, i1(fx, "fx_n")?);
+        let (mut fxx, mut fxy, mut fxt) = (fxx.readwrite(), fxy.readwrite(), fxt.readwrite());
+        let (mut fxc, mut fxk, mut fxn) = (fxc.readwrite(), fxk.readwrite(), fxn.readwrite());
+        let fxns = fxn.as_slice_mut()?;
+        let mut fxs = Fx {
+            x: fxx.as_slice_mut()?,
+            y: fxy.as_slice_mut()?,
+            t: fxt.as_slice_mut()?,
+            c: fxc.as_slice_mut()?,
+            k: fxk.as_slice_mut()?,
+            n: fxns[0],
+        };
+        let hm = hm.as_array();
+        let rows: Vec<[i64; 3]> = (0..nh).map(|h| [hm[[h, 0]], hm[[h, 1]], hm[[h, 2]]]).collect();
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        let (mut hcv, mut uv) = (hcs[0], us[0]);
+        // SAFETY: as in hadron_ac
+        let mut rng = unsafe { NumbaRng::from_addr(rng_addr) };
+        let r = hadron_ef(&env, &mut st, &mut rng, &mut fxs, &mut hcv, &mut uv, &rows, nh, dt);
+        hcs[0] = hcv;
+        us[0] = uv;
+        fxns[0] = fxs.n;
+        outs[0] = r.n as i64;
+        outs[1] = nflip;
+        outs[2] = nform;
+        outs[3] = r.nbrk as i64;
+        if outs.len() > 4 {
+            outs[4] = r.nvac as i64;
+        }
+        eos[0] = r.eo[0];
+        eos[1] = r.eo[1];
+        Ok(())
     }
 
     /// Species index of the hadron made of slots m (m[2] < 0: a meson), for checks.
