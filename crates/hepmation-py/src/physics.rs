@@ -6,6 +6,9 @@
 use hepmation_core::species::{Lookup, Species};
 use hepmation_physics::hadron::{hadron_forces, HadronParams};
 use hepmation_physics::inertia::{Inertia, Start};
+use hepmation_physics::strong::env::{Consts, Env, Fixed, St};
+use hepmation_physics::strong::flips::hadron_ac;
+use hepmation_physics::strong::numba_rng::NumbaRng;
 use hepmation_physics::motion::{Motion, MotionParams, Particles};
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::PyKeyError;
@@ -70,6 +73,37 @@ pub struct Physics {
     inertia: Inertia,
     lookup: Lookup,
     hadron: HadronParams,
+    fixed: Option<Fixed>,
+}
+
+macro_rules! state {
+    ($arrs:expr, $n:expr, $s:ident) => {
+        let (x, y, z) = (f1($arrs, "x")?, f1($arrs, "y")?, f1($arrs, "z")?);
+        let (vx, vy, vz) = (f1($arrs, "vx")?, f1($arrs, "vy")?, f1($arrs, "vz")?);
+        let (c, a, fl, sp, hg, uid) = (i1($arrs, "c")?, i1($arrs, "a")?, i1($arrs, "fl")?, i1($arrs, "sp")?, i1($arrs, "hg")?, i1($arrs, "uid")?);
+        let age = f1($arrs, "age")?;
+        let (mut x, mut y, mut z) = (x.readwrite(), y.readwrite(), z.readwrite());
+        let (mut vx, mut vy, mut vz) = (vx.readwrite(), vy.readwrite(), vz.readwrite());
+        let (mut c, mut a, mut fl, mut sp, mut hg, mut uid) = (c.readwrite(), a.readwrite(), fl.readwrite(), sp.readwrite(), hg.readwrite(), uid.readwrite());
+        let mut age = age.readwrite();
+        #[allow(unused_mut)]
+        let mut $s = St {
+            n: $n,
+            x: x.as_slice_mut()?,
+            y: y.as_slice_mut()?,
+            z: z.as_slice_mut()?,
+            vx: vx.as_slice_mut()?,
+            vy: vy.as_slice_mut()?,
+            vz: vz.as_slice_mut()?,
+            c: c.as_slice_mut()?,
+            a: a.as_slice_mut()?,
+            fl: fl.as_slice_mut()?,
+            sp: sp.as_slice_mut()?,
+            hg: hg.as_slice_mut()?,
+            uid: uid.as_slice_mut()?,
+            age: age.as_slice_mut()?,
+        };
+    };
 }
 
 #[pymethods]
@@ -81,6 +115,7 @@ impl Physics {
             inertia: Inertia::new(),
             lookup: Lookup::new(&Species::builtin()),
             hadron: HadronParams::default(),
+            fixed: None,
         }
     }
 
@@ -208,6 +243,37 @@ impl Physics {
         let (hp, lk) = (&self.hadron, &self.lookup);
         py.detach(|| hadron_forces(hp, lk, &rows, xs, ys, zs, vxs, vys, vzs, as_, fls, sps, dt));
         Ok(())
+    }
+
+    /// kernels.py's constants and prm offsets (a dict of name -> number),
+    /// the color arrows and the hyperfine tables, for the strong events.
+    fn set_constants(&mut self, consts: std::collections::HashMap<String, f64>, cvx: [f64; 3], cvy: [f64; 3],
+                     mes_hf: Vec<f64>, bar_hf: Vec<f64>) {
+        self.fixed = Some(Fixed::new(Consts(consts), cvx, cvy, mes_hf, bar_hf));
+    }
+
+    /// hadron_kernel sections A-C (validate, flips, formation) on the first n
+    /// particles, drawing from Numba's random state at rng_addr. Returns
+    /// (hm, nh, flips, formed); hc (1 element) is the hadron id counter.
+    #[allow(clippy::too_many_arguments)]
+    fn hadron_ac<'py>(&mut self, py: Python<'py>, arrs: &Bound<'py, PyDict>, n: usize, prm: PyReadonlyArray1<'py, f64>,
+                      hc: &Bound<'py, PyArray1<i64>>, dt: f64, rng_addr: usize)
+                      -> PyResult<(Bound<'py, PyArray2<i64>>, usize, usize, usize)> {
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        state!(arrs, n, st);
+        let mut hcw = hc.readwrite();
+        let hcs = hcw.as_slice_mut()?;
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        let mut hcv = hcs[0];
+        // SAFETY: the address is Numba's live state for this thread, and no
+        // Numba code runs while this call holds it (the GIL is held)
+        let mut rng = unsafe { NumbaRng::from_addr(rng_addr) };
+        let g = hadron_ac(&env, &mut st, &mut rng, &mut hcv, dt);
+        hcs[0] = hcv;
+        let flat: Vec<i64> = g.hm.iter().flat_map(|r| r.iter().copied()).collect();
+        let arr = numpy::ndarray::Array2::from_shape_vec((g.hm.len(), 3), flat).unwrap();
+        Ok((arr.into_pyarray(py), g.nh, g.nflip, g.nform))
     }
 
     /// Species index of the hadron made of slots m (m[2] < 0: a meson), for checks.

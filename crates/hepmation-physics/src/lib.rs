@@ -9,3 +9,4 @@ pub mod inertia;
 pub mod motion;
 pub mod pymath;
 pub mod sort;
+pub mod strong;

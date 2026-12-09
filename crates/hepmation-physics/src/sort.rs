@@ -5,7 +5,7 @@
 
 const SMALL_QUICKSORT: isize = 15;
 
-fn insertion_sort(a: &[i64], r: &mut [usize], low: isize, high: isize) {
+fn insertion_sort<T: PartialOrd + Copy>(a: &[T], r: &mut [usize], low: isize, high: isize) {
     if high <= low {
         return;
     }
@@ -21,7 +21,7 @@ fn insertion_sort(a: &[i64], r: &mut [usize], low: isize, high: isize) {
     }
 }
 
-fn partition(a: &[i64], r: &mut [usize], low: isize, high: isize) -> isize {
+fn partition<T: PartialOrd + Copy>(a: &[T], r: &mut [usize], low: isize, high: isize) -> isize {
     let (l, h) = (low as usize, high as usize);
     let mid = ((low + high) >> 1) as usize;
     if a[r[mid]] < a[r[l]] {
@@ -56,7 +56,7 @@ fn partition(a: &[i64], r: &mut [usize], low: isize, high: isize) -> isize {
 }
 
 /// Indices that sort `a`, in exactly the order Numba's np.argsort gives.
-pub fn argsort_numba(a: &[i64], r: &mut Vec<usize>) {
+pub fn argsort_numba<T: PartialOrd + Copy>(a: &[T], r: &mut Vec<usize>) {
     r.clear();
     r.extend(0..a.len());
     if a.len() < 2 {
