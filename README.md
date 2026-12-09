@@ -19,6 +19,15 @@ engine reproduces its physics; `MODEL.md` there is the physics spec.
 | `crates/hepmation-py` | Python module `hepmation` (PyO3, built with maturin) |
 | `data/species.toml` | baryons, mesons, leptons (generated from the Python engine by `tools/export_tables.py`) |
 
+## Physics model
+
+[MODEL.md](MODEL.md) describes the physics exactly as the engine runs it: units,
+particles and hadrons, the forces, string flips and breaking, the nuclear and weak
+forces, the collider, and which constants are fitted to data and which are guesses.
+It is the single living reference and is updated in the same change as the physics.
+Until the rebuild finishes it describes the Python engine, which the Rust engine
+must match (see Status).
+
 ## Status
 
 Phase 3 of 7 (strong events).
