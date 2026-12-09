@@ -11,6 +11,7 @@ use hepmation_physics::strong::flips::hadron_ac;
 use hepmation_physics::strong::kinks;
 use hepmation_physics::em;
 use hepmation_physics::em::leptons::Lep;
+use hepmation_physics::em::pions::{Labels, Pv};
 use hepmation_physics::strong::numba_rng::NumbaRng;
 use hepmation_physics::strong::strings::{hadron_ef, Fx};
 use hepmation_physics::strong::events::{step_events, Extra, Gl, Ph};
@@ -499,6 +500,50 @@ impl Physics {
         pn_s[0] = phs.n;
         ln_s[0] = lep.n;
         Ok(())
+    }
+
+    /// kernels.pion_kernel (string-flip model): nuclear force, drawn pion
+    /// exchange, hadron Coulomb, absorption, Delta / pi0 / M1 / E1 decays.
+    /// ev holds gl_*, fx_*, ph_*, pv_* and the cluster outputs label, kinds,
+    /// sub, first, stats. Returns the number of clusters.
+    #[allow(clippy::too_many_arguments)]
+    fn pion_step<'py>(&mut self, arrs: &Bound<'py, PyDict>, ev: &Bound<'py, PyDict>, n: usize, prm: PyReadonlyArray1<'py, f64>,
+                      uidc: &Bound<'py, PyArray1<i64>>, out: &Bound<'py, PyArray1<i64>>, dt: f64, rng_addr: usize) -> PyResult<usize> {
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        state!(arrs, n, st);
+        fx_state!(ev, fxs, fxn_s);
+        ph_state!(ev, phs, pn_s);
+        let mut uw = uidc.readwrite();
+        let us = uw.as_slice_mut()?;
+        let mut ow = out.readwrite();
+        let os = ow.as_slice_mut()?;
+        let (ga, gb, gt, gca, gcb, gn) = (i1(ev, "gl_a")?, i1(ev, "gl_b")?, f1(ev, "gl_t")?, i1(ev, "gl_ca")?, i1(ev, "gl_cb")?, i1(ev, "gl_n")?);
+        let (mut ga, mut gb, mut gt, mut gca, mut gcb, mut gn) = (ga.readwrite(), gb.readwrite(), gt.readwrite(), gca.readwrite(), gcb.readwrite(), gn.readwrite());
+        let gns = gn.as_slice_mut()?;
+        let mut gls = Gl { a: ga.as_slice_mut()?, b: gb.as_slice_mut()?, t: gt.as_slice_mut()?, ca: gca.as_slice_mut()?, cb: gcb.as_slice_mut()?, n: gns[0] };
+        let (vx0, vy0, vx1, vy1, vt, vl) = (f1(ev, "pv_x0")?, f1(ev, "pv_y0")?, f1(ev, "pv_x1")?, f1(ev, "pv_y1")?, f1(ev, "pv_t")?, f1(ev, "pv_L")?);
+        let (vk, vc, vq, vua, vub, vn) = (i1(ev, "pv_k")?, i1(ev, "pv_c")?, i1(ev, "pv_q")?, i1(ev, "pv_ua")?, i1(ev, "pv_ub")?, i1(ev, "pv_n")?);
+        let (mut vx0, mut vy0, mut vx1, mut vy1, mut vt, mut vl) = (vx0.readwrite(), vy0.readwrite(), vx1.readwrite(), vy1.readwrite(), vt.readwrite(), vl.readwrite());
+        let (mut vk, mut vc, mut vq, mut vua, mut vub, mut vn) = (vk.readwrite(), vc.readwrite(), vq.readwrite(), vua.readwrite(), vub.readwrite(), vn.readwrite());
+        let vns = vn.as_slice_mut()?;
+        let mut pvs = Pv { x0: vx0.as_slice_mut()?, y0: vy0.as_slice_mut()?, x1: vx1.as_slice_mut()?, y1: vy1.as_slice_mut()?, t: vt.as_slice_mut()?,
+                           l: vl.as_slice_mut()?, k: vk.as_slice_mut()?, c: vc.as_slice_mut()?, q: vq.as_slice_mut()?, ua: vua.as_slice_mut()?,
+                           ub: vub.as_slice_mut()?, n: vns[0] };
+        let (la, lk, ls, lf, lst) = (i1(ev, "label")?, i1(ev, "kinds")?, i1(ev, "sub")?, i1(ev, "first")?, i1(ev, "stats")?);
+        let (mut la, mut lk, mut ls, mut lf, mut lst) = (la.readwrite(), lk.readwrite(), ls.readwrite(), lf.readwrite(), lst.readwrite());
+        let mut lb = Labels { label: la.as_slice_mut()?, kinds: lk.as_slice_mut()?, sub: ls.as_slice_mut()?, first: lf.as_slice_mut()?, stats: lst.as_slice_mut()? };
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        let mut uv = us[0];
+        // SAFETY: as in hadron_ac
+        let mut rng = unsafe { NumbaRng::from_addr(rng_addr) };
+        let ncl = em::pions::pion_step(&env, &mut st, &mut rng, &mut lb, &mut gls, &mut fxs, &mut pvs, &mut phs, &mut uv, os, dt);
+        us[0] = uv;
+        gns[0] = gls.n;
+        fxn_s[0] = fxs.n;
+        pn_s[0] = phs.n;
+        vns[0] = pvs.n;
+        Ok(ncl)
     }
 
     /// Species index of the hadron made of slots m (m[2] < 0: a meson), for checks.

@@ -88,6 +88,22 @@ impl<'a> NumbaRng<'a> {
         (b + a * 67108864.0) / 9007199254740992.0
     }
 
+    /// np.random.randint(n) for 0 < n < 2^32 (Numba's randrange: the low
+    /// bits of one 32-bit draw, redrawn while too large).
+    pub fn randint(&mut self, n: i64) -> i64 {
+        if n == 1 {
+            return 0;
+        }
+        let nbits = 64 - ((n - 1) as u64).leading_zeros();
+        let mask: u32 = if nbits >= 32 { u32::MAX } else { (1u32 << nbits) - 1 };
+        loop {
+            let r = (self.next_u32() & mask) as i64;
+            if r < n {
+                return r;
+            }
+        }
+    }
+
     /// np.random.standard_normal() / normal()
     pub fn normal(&mut self) -> f64 {
         if self.st.has_gauss != 0 {
