@@ -6,6 +6,7 @@
 use super::col::{boson_m, inc, Boson, Collider, Cust, Obj, ObjKind, Pp, FL_TXT, HOLD, R_AIM, R_X};
 use super::ctx::Ctx;
 use super::hard::{self, Parton};
+use super::jets;
 use super::lund::{res_items, SIM_PP, W_SOFT};
 use super::shower::rand_perp;
 use super::xsec::{self, ISR_KT};
@@ -342,19 +343,48 @@ impl Collider {
 
     pub fn pp_interact(&mut self, c: &mut Ctx, a: &[usize], b: &[usize], e: f64, bimp: f64, hard_ok: bool, lab: &str) {
         let rx = R_X * self.lumi_r(c);
+        // for the multiparton interactions after the first one
+        let old: Vec<i64> = a.iter().chain(b.iter()).map(|&i| c.s.uid[i]).collect();
+        let uid0 = c.uidc;
         let mut hard = None;
+        let jet_pt = c.p.jet_pt.max(1.0);
         if hard_ok && bimp < rx && c.np.random() < c.p.pp_hard {
-            hard = self.hard_pp(c, a, b, e);
+            hard = if c.p.pp_proc as i64 == 5 {
+                self.jet_pp(c, a, b, e, jet_pt).map(|t| ("jets", t))
+            } else {
+                self.hard_pp(c, a, b, e)
+            };
+        }
+        // QCD jets at their real rate: σ(p⊥ > jetPt) / σ_inel of the collisions
+        if hard.is_none() && hard_ok && bimp < rx && c.p.jets > 0.5 {
+            let f = jets::sigma(e, jet_pt) / hard::sigma_inel(e);
+            if f > 0.0 && c.np.random() < f {
+                hard = self.jet_pp(c, a, b, e, jet_pt).map(|t| ("jets", t));
+            }
         }
         let eg = fmt_g(e, 3);
+        let more = |me: &mut Self, c: &mut Ctx| -> String {
+            if !hard_ok {
+                return String::new();
+            }
+            let n = me.mpi(c, &old, uid0, e, bimp, rx);
+            if n > 0 {
+                inc(&mut me.stats, "mpi", n);
+                format!(" + {n} more parton scatter{} (MPI)", if n > 1 { "s" } else { "" })
+            } else {
+                String::new()
+            }
+        };
         if let Some((kind, text)) = hard {
             inc(&mut self.stats, kind, 1);
             inc(&mut self.stats, "events", 1);
-            self.new_event(c, format!("{lab} {eg} GeV → {text}"), true);
+            let m = more(self, c);
+            self.new_event(c, format!("{lab} {eg} GeV → {text}{m}"), true);
         } else if bimp < rx && e <= SIM_PP && self.exchange(c, a, b) {
             inc(&mut self.stats, "had", 1);
             inc(&mut self.stats, "events", 1);
-            self.new_event(c, format!("{lab} {eg} GeV → color exchange, two strings"), true);
+            let m = more(self, c);
+            self.new_event(c, format!("{lab} {eg} GeV → color exchange, two strings{m}"), true);
         } else if bimp < rx && self.soft_lund(c, a, b, e) {
             inc(&mut self.stats, "had", 1);
             inc(&mut self.stats, "events", 1);
@@ -362,7 +392,8 @@ impl Collider {
         } else if bimp < rx && self.exchange(c, a, b) {
             inc(&mut self.stats, "had", 1);
             inc(&mut self.stats, "events", 1);
-            self.new_event(c, format!("{lab} {eg} GeV → color exchange, two strings"), true);
+            let m = more(self, c);
+            self.new_event(c, format!("{lab} {eg} GeV → color exchange, two strings{m}"), true);
         } else {
             inc(&mut self.stats, "miss", 1);
             self.new_event(c, format!("{lab} {eg} GeV → passed {:.1} fm apart: no interaction", bimp / 10.0), false);

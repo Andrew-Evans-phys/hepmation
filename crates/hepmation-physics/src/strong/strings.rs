@@ -379,6 +379,50 @@ fn rest_axis(sx: f64, sy: f64, sz: f64, bx: f64, by: f64, bz: f64, d: f64) -> [f
     [nx, ny, nz]
 }
 
+/// The string axis in the hadron's rest frame, pointing from the rest of the
+/// hadron to the breaking end ex. A fast, short string carries most of its
+/// energy as end-quark momentum, not as string length, so the axis mixes the
+/// spatial direction (weight: string energy sigma*L) with the direction of
+/// ex's momentum relative to the others (weight: the rest of the internal energy).
+#[allow(clippy::too_many_arguments)]
+fn string_axis(e: &Env, k: &C, s: &St, ex: usize, oth: &[usize], sx: f64, sy: f64, sz: f64, sl: f64, bx: f64, by: f64, bz: f64, wt: f64, rest: f64, dd: f64) -> [f64; 3] {
+    let n_sp = rest_axis(sx, sy, sz, bx, by, bz, dd);
+    let es = e.p(e.k.sigmas) * sl;
+    let ep = (wt - rest - es).max(0.0);
+    if ep <= 0.0 {
+        return n_sp;
+    }
+    let c = k.c_light;
+    let pc = k.mq_e0 / c;
+    let p4 = |i: usize| {
+        let (ux, uy, uz) = (s.vx[i], s.vy[i], s.vz[i]);
+        let en = k.mq_e0 * (1.0 + (ux * ux + uy * uy + uz * uz) / (c * c)).sqrt();
+        boost_e(en, pc * ux, pc * uy, pc * uz, -bx, -by, -bz)
+    };
+    let (_, ax, ay, az) = p4(ex);
+    let (mut ox, mut oy, mut oz) = (0.0, 0.0, 0.0);
+    for &o in oth {
+        let (_, x, y, z) = p4(o);
+        ox += x;
+        oy += y;
+        oz += z;
+    }
+    let (rx, ry, mut rz) = (ax - ox, ay - oy, az - oz);
+    if dd <= 0.0 {
+        rz = 0.0;
+    }
+    let rl = (rx * rx + ry * ry + rz * rz).sqrt();
+    if rl < 1e-12 {
+        return n_sp;
+    }
+    let (nx, ny, nz) = (es * n_sp[0] + ep * rx / rl, es * n_sp[1] + ep * ry / rl, es * n_sp[2] + ep * rz / rl);
+    let nl = (nx * nx + ny * ny + nz * nz).sqrt();
+    if nl < 1e-12 {
+        return n_sp;
+    }
+    [nx / nl, ny / nl, nz / nl]
+}
+
 /// kernels.lund_split_meson
 #[allow(clippy::too_many_arguments)]
 fn lund_split_meson(e: &Env, k: &C, s: &mut St, rng: &mut NumbaRng, m0: usize, m1: usize, w: usize, final_: bool, dq: bool, hc: i64) -> bool {
@@ -413,7 +457,8 @@ fn lund_split_meson(e: &Env, k: &C, s: &mut St, rng: &mut NumbaRng, m0: usize, m
     sx /= sl;
     sy /= sl;
     sz /= sl;
-    let n3 = rest_axis(sx, sy, sz, bx, by, bz, dd);
+    let wt0 = (et * et - pex * pex - pey * pey - pez * pez).sqrt();
+    let n3 = string_axis(e, k, s, ex, &[far], sx, sy, sz, sl, bx, by, bz, wt0, rest_old, dd);
     let [nx, ny, nz] = n3;
     let sv = [s.vx[m0], s.vy[m0], s.vz[m0], s.vx[m1], s.vy[m1], s.vz[m1]];
     let ohg = s.hg[m0];
@@ -614,7 +659,8 @@ fn lund_split_leg(e: &Env, k: &C, s: &mut St, rng: &mut NumbaRng, ex: usize, o0:
     sx /= sl;
     sy /= sl;
     sz /= sl;
-    let n3 = rest_axis(sx, sy, sz, bx, by, bz, dd);
+    let wt0 = (et * et - pex * pex - pey * pey - pez * pez).sqrt();
+    let n3 = string_axis(e, k, s, ex, &[o0, o1], sx, sy, sz, sl, bx, by, bz, wt0, rest_old, dd);
     let [nx, ny, nz] = n3;
     let mut sv = [0.0; 9];
     for t in 0..3 {

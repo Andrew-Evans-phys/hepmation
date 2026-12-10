@@ -17,6 +17,10 @@ use crate::strong::numba_rng::NumbaRng;
 use crate::strong::strings::{rand_dir, Fx};
 use std::f64::consts::PI;
 
+/// Above this invariant mass (MeV) a Delta-like three-quark state does not
+/// decay as a resonance (Delta -> N pi): it is a string and breaks as one.
+const DELTA_MAX_MEV: f64 = 2000.0;
+
 
 
 extern "C" {
@@ -1049,6 +1053,13 @@ pub fn pion_step(e: &Env, s: &mut St, rng: &mut NumbaRng, lb: &mut Labels, gl: &
             continue;
         }
         let msv = ms2.sqrt();
+        if msv > DELTA_MAX_MEV {
+            // a stretched, highly excited remnant (a collider string) is a
+            // string, not a Delta resonance: it breaks by the string rules
+            s.fl[qi] = f_old;
+            s.sp[qi] = s_old;
+            continue;
+        }
         let ps = ((ms2 - (mn + mpi) * (mn + mpi)) * (ms2 - (mn - mpi) * (mn - mpi))).sqrt() / (2.0 * msv);
         let eps = (ps * ps + mpi * mpi).sqrt();
         let bx = pxm / et;

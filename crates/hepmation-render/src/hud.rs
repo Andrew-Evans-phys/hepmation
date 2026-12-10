@@ -280,11 +280,14 @@ impl Hud {
             }
             _ => {
                 lines.push((format!("pp at √s = {} GeV", fmt_g(en, 3)), INK));
-                let hard: Vec<String> = ["W", "Z", "H", "tt"].iter().filter(|kk| stat(s, kk) != 0)
+                let hard: Vec<String> = ["jets", "W", "Z", "H", "tt"].iter().filter(|kk| stat(s, kk) != 0)
                     .map(|kk| format!("{} {}", tt(kk), stat(s, kk))).collect();
                 let mut t = format!("crossings {}: soft {}", stat(s, "events") + stat(s, "miss"), stat(s, "had"));
                 if !hard.is_empty() {
                     t += &format!(", hard: {}", hard.join(", "));
+                }
+                if stat(s, "mpi") != 0 {
+                    t += &format!(", extra parton scatters (MPI) {}", stat(s, "mpi"));
                 }
                 lines.push((t, MUTE));
                 let pr = hard::processes(en);
@@ -293,6 +296,12 @@ impl Hud {
                     format!("{} {v}", tt(p.0))
                 }).collect();
                 let mut t = format!("σ inelastic {:.0} mb", hard::sigma_inel(en) / 1e6);
+                let jpt = p_or(e, "jetPt", 5.0).max(1.0);
+                if let Some(sj) = hepmation_physics::collider::jets::sigma_cached(en, jpt) {
+                    if sj > 0.0 {
+                        t += &format!(", jets p⊥ > {} GeV {} mb", fmt_g(jpt, 3), fmt_g(sj / 1e6, 3));
+                    }
+                }
                 if !xs.is_empty() {
                     t += &format!(";  hard: {}", xs.join(", "));
                 }

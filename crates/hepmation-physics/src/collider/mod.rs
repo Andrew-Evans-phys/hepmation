@@ -12,6 +12,8 @@ pub mod beams;
 pub mod col;
 pub mod ctx;
 pub mod hard;
+pub mod jets;
+pub mod mpi;
 pub mod lund;
 pub mod shower;
 pub mod xsec;

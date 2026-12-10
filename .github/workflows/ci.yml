@@ -15,6 +15,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace --exclude hepmation-py
 
+  # Physics regression gate: a small validation run (tools/validate) must stay
+  # within 4 sigma of data/validation/baseline.json.
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tools/validate/validate.py --quick --check
+
   # Wheels build alongside the tests so a slow runner on one OS does not hold
   # back the others. macos-13 (Intel) runners are retired: the Intel Mac wheel
   # is cross-compiled on Apple silicon.

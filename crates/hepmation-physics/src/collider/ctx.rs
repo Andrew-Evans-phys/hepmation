@@ -34,6 +34,12 @@ pub struct Params {
     pub col_auto: f64,
     pub pp_hard: f64,
     pub pp_proc: f64,
+    /// QCD jets: p⊥ min (GeV) and whether soft collisions make them at their real rate
+    pub jet_pt: f64,
+    pub jets: f64,
+    pub jet_plane: f64,
+    /// multiparton interactions on
+    pub mpi: f64,
     pub col_a: f64,
     pub col_b: f64,
     pub lumi: f64,
