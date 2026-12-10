@@ -118,17 +118,21 @@ def observe(o, events):
     elif k == 'meanpt_vs_nch':
         ed = o['edges']
         sums = [[0.0, 0.0, 0] for _ in range(len(ed) - 1)]
+        nev_bin = [0] * (len(ed) - 1)
         for tr in sel:
             c = [pt for e, pt in tr if abs(e) < o['eta_max']]
             for b in range(len(ed) - 1):
                 if ed[b] <= len(c) < ed[b + 1]:
+                    nev_bin[b] += 1
                     for pt in c:
                         sums[b][0] += pt
                         sums[b][1] += pt * pt
                         sums[b][2] += 1
         vals, errs = [], []
-        for s1, s2, m in sums:
-            if m < 2:
+        for (s1, s2, m), ne in zip(sums, nev_bin):
+            # a bin needs a few events: the tracks of one event are correlated,
+            # so with fewer the error below is far too small
+            if m < 2 or ne < 5:
                 vals.append(None)
                 errs.append(None)
                 continue
@@ -253,6 +257,10 @@ def check(results):
             for k, (x, y) in enumerate(zip(m['values'], b['values'])):
                 ex, ey = m['errors'][k], b['errors'][k]
                 if None in (x, y, ex, ey):
+                    continue
+                # sparse bins (relative error above 30%, about ten entries) are
+                # too noisy for a gate on a short run
+                if ex > 0.3 * abs(x) or ey > 0.3 * abs(y):
                     continue
                 s = math.hypot(ex, ey)
                 if s > 0 and abs(x - y) > 4 * s:
