@@ -118,6 +118,8 @@ pub struct Motion {
     pub cand_i: Vec<i64>,
     pub cand_j: Vec<i64>,
     pub cand_f: Vec<u8>,
+    /// set by step() with the Langevin thermostat: integration pending
+    langevin: Option<(MotionParams, usize, f64)>,
 }
 
 impl Motion {
@@ -129,10 +131,46 @@ impl Motion {
     /// model, thermostat pair or off). `bonds` holds the gluon-kink bonds as
     /// (i, j) slot pairs.
     pub fn step(&mut self, p: &mut Particles, n: usize, prm: &MotionParams, bonds: &[(i64, i64)], dt: f64) {
-        assert!(prm.thermo != TH_LANGEVIN, "the Langevin thermostat runs in the Python engine");
         self.forces(p, n, prm, dt);
         self.bonds(p, n, prm, bonds);
+        if prm.thermo == TH_LANGEVIN {
+            // its noise is drawn after the gluon-exchange draws, as in
+            // kernels.step_kernel: integrate_langevin, from the step events
+            self.langevin = Some((prm.clone(), n, dt));
+            return;
+        }
+        self.langevin = None;
         self.integrate(p, n, prm, dt);
+    }
+
+    /// The Langevin thermostat's integration of the forces of the last
+    /// step(): friction -gamma u and noise sqrt(2 gamma T dt) per component,
+    /// drawn from Numba's stream in particle order (n1, n2, n3; no n3 in 2-D).
+    #[allow(clippy::too_many_arguments)]
+    pub fn integrate_langevin(&mut self, x: &mut [f64], y: &mut [f64], z: &mut [f64], vx: &mut [f64], vy: &mut [f64],
+                              vz: &mut [f64], age: &mut [f64], thf: &mut [f64], thn: &mut [f64],
+                              rng: &mut crate::strong::numba_rng::NumbaRng) {
+        let Some((prm, n, dt)) = self.langevin.take() else { return };
+        let gam = prm.gamma;
+        let noise = (2.0 * gam * prm.temp * dt).sqrt();
+        let flat = prm.d <= 0.0;
+        for i in 0..n {
+            let f = self.acc[i].f;
+            let n1 = noise * rng.normal();
+            let n2 = noise * rng.normal();
+            let n3 = if flat { 0.0 } else { noise * rng.normal() };
+            let nvx = vx[i] + (f[0] - gam * vx[i]) * dt + n1;
+            let nvy = vy[i] + (f[1] - gam * vy[i]) * dt + n2;
+            let nvz = if flat { 0.0 } else { vz[i] + (f[2] - gam * vz[i]) * dt + n3 };
+            thf[3 * i] = -gam * vx[i] * dt;
+            thf[3 * i + 1] = -gam * vy[i] * dt;
+            thf[3 * i + 2] = if flat { 0.0 } else { -gam * vz[i] * dt };
+            thn[3 * i] = n1;
+            thn[3 * i + 1] = n2;
+            thn[3 * i + 2] = n3;
+            finish(&prm, i, nvx, nvy, nvz, dt, x, y, z, vx, vy, vz);
+            age[i] += dt;
+        }
     }
 
     fn forces(&mut self, p: &mut Particles, n: usize, prm: &MotionParams, dt: f64) {
@@ -334,13 +372,10 @@ impl Motion {
 
     fn integrate(&mut self, p: &mut Particles, n: usize, prm: &MotionParams, dt: f64) {
         let sdt = dt.sqrt();
-        let vmax = prm.vmax;
-        let c2 = prm.c_light * prm.c_light;
         let pair = prm.thermo == TH_PAIR;
-        let (w, h, dd) = (prm.w, prm.h, prm.d);
         for i in 0..n {
             let s = &self.acc[i];
-            let (mut nvx, mut nvy, mut nvz);
+            let (nvx, nvy, nvz);
             if pair {
                 nvx = p.vx[i] + s.f[0] * dt + s.r[0] * sdt;
                 nvy = p.vy[i] + s.f[1] * dt + s.r[1] * sdt;
@@ -358,39 +393,50 @@ impl Motion {
                     p.thn[3 * i + t] = 0.0;
                 }
             }
-            let v2 = nvx * nvx + nvy * nvy + nvz * nvz;
-            if v2 > vmax * vmax {
-                let s = vmax / v2.sqrt();
-                nvx *= s;
-                nvy *= s;
-                nvz *= s;
-            }
-            p.vx[i] = nvx;
-            p.vy[i] = nvy;
-            p.vz[i] = nvz;
-            // proper velocity u = gamma v: the speed u / gamma never reaches c
-            let ig = if v2 <= vmax * vmax {
-                1.0 / (1.0 + v2 / c2).sqrt()
-            } else {
-                1.0 / (1.0 + vmax * vmax / c2).sqrt()
-            };
-            nvx *= ig;
-            nvy *= ig;
-            nvz *= ig;
-            let mut nx = pymod(p.x[i] + nvx * dt, w);
-            let mut ny = pymod(p.y[i] + nvy * dt, h);
-            if nx >= w {
-                nx -= w;
-            }
-            if ny >= h {
-                ny -= h;
-            }
-            p.x[i] = nx;
-            p.y[i] = ny;
-            p.z[i] = modz(p.z[i] + nvz * dt, dd);
+            finish(prm, i, nvx, nvy, nvz, dt, p.x, p.y, p.z, p.vx, p.vy, p.vz);
             p.age[i] += dt;
         }
     }
+}
+
+/// The end of an integration step: speed cap, proper velocity, positions.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn finish(prm: &MotionParams, i: usize, mut nvx: f64, mut nvy: f64, mut nvz: f64, dt: f64, x: &mut [f64], y: &mut [f64],
+          z: &mut [f64], vx: &mut [f64], vy: &mut [f64], vz: &mut [f64]) {
+    let vmax = prm.vmax;
+    let c2 = prm.c_light * prm.c_light;
+    let (w, h, dd) = (prm.w, prm.h, prm.d);
+    let v2 = nvx * nvx + nvy * nvy + nvz * nvz;
+    if v2 > vmax * vmax {
+        let s = vmax / v2.sqrt();
+        nvx *= s;
+        nvy *= s;
+        nvz *= s;
+    }
+    vx[i] = nvx;
+    vy[i] = nvy;
+    vz[i] = nvz;
+    // proper velocity u = gamma v: the speed u / gamma never reaches c
+    let ig = if v2 <= vmax * vmax {
+        1.0 / (1.0 + v2 / c2).sqrt()
+    } else {
+        1.0 / (1.0 + vmax * vmax / c2).sqrt()
+    };
+    nvx *= ig;
+    nvy *= ig;
+    nvz *= ig;
+    let mut nx = pymod(x[i] + nvx * dt, w);
+    let mut ny = pymod(y[i] + nvy * dt, h);
+    if nx >= w {
+        nx -= w;
+    }
+    if ny >= h {
+        ny -= h;
+    }
+    x[i] = nx;
+    y[i] = ny;
+    z[i] = modz(z[i] + nvz * dt, dd);
 }
 
 #[cfg(test)]

@@ -458,8 +458,12 @@ impl Physics {
         let mut uv = us[0];
         // SAFETY: as in hadron_ac
         let mut rng = unsafe { NumbaRng::from_addr(rng_addr) };
+        let m = &mut self.motion;
+        let mut mid = |s: &mut St, ex: &mut Extra, rng: &mut NumbaRng| {
+            m.integrate_langevin(s.x, s.y, s.z, s.vx, s.vy, s.vz, s.age, ex.thf, ex.thn, rng);
+        };
         let r = step_events(&env, &mut st, &mut rng, &mut exs, &mut gls, &mut fxs, &mut phs, &mut uv,
-                            cand_i.as_slice()?, cand_j.as_slice()?, cand_f.as_slice()?, dt);
+                            cand_i.as_slice()?, cand_j.as_slice()?, cand_f.as_slice()?, dt, &mut mid);
         us[0] = uv;
         gns[0] = gls.n;
         fxns[0] = fxs.n;
@@ -1036,6 +1040,66 @@ impl Physics {
     fn col_state<'py>(&mut self, py: Python<'py>) -> PyResult<Py<PyAny>> {
         let col = self.col.get_or_insert_with(hepmation_physics::collider::col::Collider::new);
         crate::collider::col_state(py, col)
+    }
+
+    /// Sim.ground_energies in Rust: species_ground into prm's tail; returns
+    /// (eGM, eGB), the spinless meson and baryon ground energies.
+    fn ground_tables(&self, sig: f64, ac: f64, zp: f64, prm: &Bound<'_, PyArray1<f64>>) -> PyResult<(f64, f64)> {
+        use hepmation_physics::strong::ground::{ground_energy, species_ground};
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        let mut pw = prm.readwrite();
+        species_ground(fixed, sig, ac, zp, fixed.table("MES_HF"), fixed.table("BAR_HF"), pw.as_slice_mut()?);
+        Ok((ground_energy(fixed, sig, ac, zp, false), ground_energy(fixed, sig, ac, zp, true)))
+    }
+
+    /// Sim.classify in Rust: groups by distance rbond (kernels.classify_kernel)
+    /// into the lab arrays label kinds sub first stats, or, with rbond < 0, the
+    /// string-flip hadrons (kernels.hadron_labels). Returns the group count.
+    fn classify<'py>(&self, arrs: &Bound<'py, PyDict>, n: usize, prm: PyReadonlyArray1<'py, f64>, rbond: f64,
+                     lab: &Bound<'py, PyDict>) -> PyResult<usize> {
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        state!(arrs, n, st);
+        let (la, lk, ls, lf, lst) = (i1(lab, "label")?, i1(lab, "kinds")?, i1(lab, "sub")?, i1(lab, "first")?, i1(lab, "stats")?);
+        let (mut la, mut lk, mut ls, mut lf, mut lst) = (la.readwrite(), lk.readwrite(), ls.readwrite(), lf.readwrite(), lst.readwrite());
+        let mut lb = Labels { label: la.as_slice_mut()?, kinds: lk.as_slice_mut()?, sub: ls.as_slice_mut()?, first: lf.as_slice_mut()?, stats: lst.as_slice_mut()? };
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        Ok(if rbond < 0.0 { em::pions::hadron_labels(&env, &st, &mut lb) } else { em::pions::classify(&env, &st, rbond, &mut lb) })
+    }
+
+    /// fast.nuclei_kernel in Rust (same arguments and outputs).
+    #[allow(clippy::too_many_arguments)]
+    fn nuclei_kernel<'py>(&self, x: PyReadonlyArray1<'py, f64>, y: PyReadonlyArray1<'py, f64>, z: PyReadonlyArray1<'py, f64>,
+                          a: PyReadonlyArray1<'py, i64>, fl: PyReadonlyArray1<'py, i64>, hg: PyReadonlyArray1<'py, i64>,
+                          uid: PyReadonlyArray1<'py, i64>, n: usize, w: f64, h: f64, d: f64,
+                          nx: &Bound<'py, PyArray1<f64>>, ny: &Bound<'py, PyArray1<f64>>, nz: &Bound<'py, PyArray1<f64>>,
+                          nzc: &Bound<'py, PyArray1<i64>>, na: &Bound<'py, PyArray1<i64>>, nr: &Bound<'py, PyArray1<f64>>,
+                          nanti: &Bound<'py, PyArray1<bool>>, mu: &Bound<'py, PyArray1<i64>>, mk: &Bound<'py, PyArray1<i64>>,
+                          mi: &Bound<'py, PyArray1<i64>>) -> PyResult<(usize, usize)> {
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        let (nucs, mem) = em::nuclei::find_nuclei(x.as_slice()?, y.as_slice()?, z.as_slice()?, a.as_slice()?, fl.as_slice()?,
+                                                  hg.as_slice()?, uid.as_slice()?, n, w, h, d, fixed.table("QF3"));
+        let (mut nx, mut ny, mut nz, mut nzc, mut na, mut nr, mut nanti) =
+            (nx.readwrite(), ny.readwrite(), nz.readwrite(), nzc.readwrite(), na.readwrite(), nr.readwrite(), nanti.readwrite());
+        let (nx, ny, nz, nzc, na, nr, nanti) = (nx.as_slice_mut()?, ny.as_slice_mut()?, nz.as_slice_mut()?, nzc.as_slice_mut()?,
+                                                na.as_slice_mut()?, nr.as_slice_mut()?, nanti.as_slice_mut()?);
+        for (g, u) in nucs.iter().enumerate() {
+            nx[g] = u.x;
+            ny[g] = u.y;
+            nz[g] = u.z;
+            nzc[g] = u.zc;
+            na[g] = u.a;
+            nr[g] = u.r;
+            nanti[g] = u.anti;
+        }
+        let (mut mu, mut mk, mut mi) = (mu.readwrite(), mk.readwrite(), mi.readwrite());
+        let (mu, mk, mi) = (mu.as_slice_mut()?, mk.as_slice_mut()?, mi.as_slice_mut()?);
+        for (t, m) in mem.iter().enumerate() {
+            mu[t] = m.0;
+            mk[t] = m.1;
+            mi[t] = m.2;
+        }
+        Ok((nucs.len(), mem.len()))
     }
 
     /// Species index of the hadron made of slots m (m[2] < 0: a meson), for checks.

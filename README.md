@@ -63,6 +63,10 @@ Phase 4 of 7 (nuclear and electromagnetic).
   photon-hadron collisions by vector-meson dominance) run here, drawing the
   same random numbers as the Python engine: every collider call of a run
   matches Python's (random states, counters, events; floats to rounding).
+  The Langevin thermostat, nuclei grouping, hadron classification and the
+  ground-state tables run here too, so a step on this path calls no Numba
+  kernel; Numba only still owns the shared random state. The old model
+  without string-flip hadrons is not part of the rebuild.
 
 `cargo run --release --example bench_motion -- DIR` times one motion step on a state
 dumped from the Python engine.

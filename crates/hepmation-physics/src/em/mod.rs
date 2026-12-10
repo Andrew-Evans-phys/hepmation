@@ -7,3 +7,4 @@ pub mod leptons;
 pub mod photons;
 pub mod pions;
 pub mod atoms;
+pub mod nuclei;

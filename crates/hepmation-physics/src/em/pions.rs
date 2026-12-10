@@ -269,7 +269,13 @@ pub fn hadron_labels(e: &Env, s: &St, lb: &mut Labels) -> usize {
         }
         prev = h;
     }
-    // _classify_groups
+    classify_groups(e, s, ncl, lb);
+    ncl
+}
+
+/// kernels._classify_groups: kind, flavor sub-kind and counts of the groups.
+pub fn classify_groups(e: &Env, s: &St, ncl: usize, lb: &mut Labels) {
+    let n = s.n;
     let mut size = vec![0usize; ncl];
     let mut nq = vec![0i64; ncl];
     let mut na = vec![0i64; ncl];
@@ -360,6 +366,55 @@ pub fn hadron_labels(e: &Env, s: &St, lb: &mut Labels) -> usize {
         lb.stats[6] += nq[l];
         lb.stats[7] += na[l];
     }
+}
+
+/// kernels.classify_kernel: particles closer than rbond are linked (union
+/// find); groups are numbered by their lowest member. Returns the count.
+pub fn classify(e: &Env, s: &St, rbond: f64, lb: &mut Labels) -> usize {
+    let n = s.n;
+    let (w, h, d) = (e.w(), e.h(), e.d());
+    let mut par: Vec<usize> = (0..n).collect();
+    fn find(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    let mut cells = crate::cells::Cells3::default();
+    cells.build(&s.x[..n], &s.y[..n], &s.z[..n], w, h, d, rbond);
+    let rb2 = rbond * rbond;
+    let mut pairs = Vec::new();
+    for i in 0..n {
+        cells.for_each_near(i, |j| {
+            if j > i {
+                pairs.push((i, j))
+            }
+        });
+    }
+    for (i, j) in pairs {
+        let dx = crate::pymath::wrap(s.x[j] - s.x[i], w);
+        let dy = crate::pymath::wrap(s.y[j] - s.y[i], h);
+        let dz = crate::pymath::wrapz(s.z[j] - s.z[i], d);
+        if dx * dx + dy * dy + dz * dz < rb2 {
+            let (ri, rj) = (find(&mut par, i), find(&mut par, j));
+            if ri != rj {
+                par[ri] = rj;
+            }
+        }
+    }
+    let mut root_id = vec![-1i64; n];
+    let mut ncl = 0usize;
+    for i in 0..n {
+        let r = find(&mut par, i);
+        if root_id[r] < 0 {
+            root_id[r] = ncl as i64;
+            lb.first[ncl] = i as i64;
+            ncl += 1;
+        }
+        lb.label[i] = root_id[r];
+    }
+    classify_groups(e, s, ncl, lb);
     ncl
 }
 

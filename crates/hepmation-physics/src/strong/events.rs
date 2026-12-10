@@ -115,7 +115,8 @@ pub fn emit_photon_pair(ph: &mut Ph, rng: &mut NumbaRng, x0: f64, y0: f64, z0: f
 /// nothing removed].
 #[allow(clippy::too_many_arguments)]
 pub fn step_events(e: &Env, s: &mut St, rng: &mut NumbaRng, ex: &mut Extra, gl: &mut Gl, fx: &mut Fx, ph: &mut Ph,
-                   uidc: &mut i64, cand_i: &[i64], cand_j: &[i64], cand_f: &[u8], dt: f64) -> [i64; 5] {
+                   uidc: &mut i64, cand_i: &[i64], cand_j: &[i64], cand_f: &[u8], dt: f64,
+                   mid: &mut dyn FnMut(&mut St, &mut Extra, &mut NumbaRng)) -> [i64; 5] {
     let c = &e.k.all;
     let n = s.n;
     let (ww, hh, dd) = (e.w(), e.h(), e.d());
@@ -169,6 +170,8 @@ pub fn step_events(e: &Env, s: &mut St, rng: &mut NumbaRng, ex: &mut Extra, gl: 
             }
         }
     }
+    // the Langevin thermostat integrates here (its noise follows these draws)
+    mid(s, ex, rng);
     // ---- annihilation of matched q q-bar ----
     let cl = c.get("C_LIGHT");
     let fcap = fx.x.len();
