@@ -43,6 +43,12 @@ impl Engine {
     /// Engine.load(preset, scale, seed): a new scene. Returns it with the
     /// temperature the scene cools to (plasma), if any.
     pub fn load(name: &str, scale: f64, seed: Option<u64>) -> (Engine, Option<f64>) {
+        Self::load_with(name, scale, seed, &[])
+    }
+
+    /// load with some settings put in first (the app's box: preset_box and
+    /// sync_height set W, H and D before the scene is built).
+    pub fn load_with(name: &str, scale: f64, seed: Option<u64>, set: &[(&str, f64)]) -> (Engine, Option<f64>) {
         let d = data();
         let mut p = make_params(scale);
         for (key, v) in &d.preset_base {
@@ -52,6 +58,9 @@ impl Engine {
             for (key, v) in pp {
                 p.set(key, *v);
             }
+        }
+        for (key, v) in set {
+            p.set(key, *v);
         }
         let mut e = Engine::new(p);
         let s = seed.unwrap_or_else(|| {

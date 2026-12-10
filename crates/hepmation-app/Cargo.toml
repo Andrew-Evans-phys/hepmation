@@ -1,0 +1,13 @@
+[package]
+name = "hepmation-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
+egui_plot = "0.39.0"
+hepmation-engine = { version = "0.1.0", path = "../hepmation-engine" }
+hepmation-physics = { version = "0.1.0", path = "../hepmation-physics" }
+hepmation-render = { version = "0.1.0", path = "../hepmation-render" }
