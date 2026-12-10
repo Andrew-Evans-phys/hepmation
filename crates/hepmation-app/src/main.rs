@@ -3,7 +3,10 @@
 mod app;
 mod plots;
 
+pub static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 fn main() -> eframe::Result<()> {
+    START.get_or_init(std::time::Instant::now);
     let opts = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("HEPmation")

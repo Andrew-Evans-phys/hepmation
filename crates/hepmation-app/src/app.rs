@@ -593,6 +593,10 @@ impl eframe::App for HepApp {
             self.tick(self.substeps);
         }
         self.frame += 1;
+        if self.frame == 2 && std::env::var_os("HEP_TIMING").is_some() {
+            let t = crate::START.get().map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0);
+            eprintln!("first frame after {:.3} s", t);
+        }
         if self.frame % 8 == 0 {
             self.e.classify();
             let t = self.e.w.t * 0.4;
