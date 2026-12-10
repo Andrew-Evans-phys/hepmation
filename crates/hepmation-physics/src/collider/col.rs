@@ -2177,6 +2177,15 @@ impl Collider {
                 for &k in &o {
                     let kd = c.lep.k[k];
                     c.esc[kd as usize] += 1;
+                    if self.rec_on && lq[kd as usize] != 0.0 {
+                        let nm = ["e⁻", "e⁺", "", "", "μ⁻", "μ⁺", "", "", "τ⁻", "τ⁺"][kd as usize];
+                        let ms = c.lepton_mass(kd);
+                        let (px, py, pz) = (ms * c.lep.vx[k], ms * c.lep.vy[k], ms * c.lep.vz[k]);
+                        let (mq, pu, e0) = (hepmation_core::units::MQ_MEV, hepmation_core::units::P0_MEV, E0_MEV);
+                        let en = ((px * px + py * py + pz * pz) * pu * pu + ms * ms * mq * mq).sqrt();
+                        let q3 = if lq[kd as usize] > 0.0 { 3 } else { -3 };
+                        self.rec.push((nm.to_string(), q3, tracks(nm, true), en / e0 - ms * mq / e0, px, py, pz, ms * mq / e0));
+                    }
                     if has_ev && lq[kd as usize] != 0.0 {
                         let nm = ["e⁻", "e⁺", "", "", "μ⁻", "μ⁺", "", "", "τ⁻", "τ⁺"][kd as usize];
                         let ev = self.events.back_mut().unwrap();

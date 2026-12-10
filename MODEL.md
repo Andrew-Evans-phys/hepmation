@@ -1176,6 +1176,21 @@ kaon mixing (section 13.6).
 *Charged multiplicity against √s. The e⁺e⁻ shortfall is about 20% at the Z; the pp
 shortfall grows with energy because there are no multiparton interactions.*
 
+**Validation harness.** `tools/validate/validate.py` runs the collider with each
+experiment's trigger and particle definition (charged particles with cτ > 10 mm;
+for e⁺e⁻ the LEP convention, which counts K⁰S and Λ decay products) and compares with
+published data: UA5 charged multiplicity and dN/dη at 53–900 GeV, CDF dN/dη at
+630 GeV, ALICE dN/dη at 900 GeV, UA1 p⊥ spectra and ⟨p⊥⟩ against N_ch, and the PDG Z
+multiplicity. Reference numbers (`data/validation/reference.json`) come from the
+Rivet reference files and the PDG. The report with χ² per observable and plots is
+`docs/validation/README.md`. Main findings now: pp multiplicity is 10–18% low and
+the deficit sits at central η (no jets or multiparton interactions); the forward
+region is about right; p⊥ spectra match to about 2 GeV; at 900 GeV, ⟨p⊥⟩ rises too
+steeply with N_ch. CI runs a short version (`--quick --check`) against
+`data/validation/baseline.json` to catch unintended physics changes.
+
+![dN/deta](docs/validation/dndeta.png)
+
 **Weak lifetimes** (model widths before compression; the only fitted number is the
 I = 3/2 weight, set by the K⁺):
 
