@@ -1263,3 +1263,18 @@ pub fn hadron_ef(e: &Env, s: &mut St, rng: &mut NumbaRng, fx: &mut Fx, hc: &mut 
     fx.n = f_n as i64;
     EfOut { n: w, nbrk, nvac, eo }
 }
+
+/// kernels.lund_split_meson (Collider.finish_breaks): an area-law break of
+/// meson m0, m1; new particles from slot w.
+#[allow(clippy::too_many_arguments)]
+pub fn split_meson(e: &Env, s: &mut St, rng: &mut NumbaRng, m0: usize, m1: usize, w: usize, final_: bool, dq: bool, hc: i64) -> bool {
+    let k = C::new(e);
+    lund_split_meson(e, &k, s, rng, m0, m1, w, final_, dq, hc)
+}
+
+/// kernels.lund_split_leg: a break of the baryon leg of quark ex.
+#[allow(clippy::too_many_arguments)]
+pub fn split_leg(e: &Env, s: &mut St, rng: &mut NumbaRng, ex: usize, o0: usize, o1: usize, w: usize, final_: bool, flav: bool, hc: i64) -> bool {
+    let k = C::new(e);
+    lund_split_leg(e, &k, s, rng, ex, o0, o1, w, final_, flav, hc)
+}

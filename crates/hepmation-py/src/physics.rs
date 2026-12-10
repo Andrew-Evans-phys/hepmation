@@ -88,12 +88,13 @@ pub struct Physics {
     hadron: HadronParams,
     fixed: Option<Fixed>,
     decay: Option<DecayRt>,
+    col: Option<hepmation_physics::collider::col::Collider>,
 }
 
 /// The decay engine's tables, the excited-split thresholds and this step's jobs.
-struct DecayRt {
-    t: hepmation_physics::weak::tables::Tables<'static>,
-    d: hepmation_physics::weak::tables::DecayTables,
+pub(crate) struct DecayRt {
+    pub(crate) t: hepmation_physics::weak::tables::Tables<'static>,
+    pub(crate) d: hepmation_physics::weak::tables::DecayTables,
     thr: std::collections::HashMap<(i64, i64), f64>,
     jobs: Vec<hepmation_physics::weak::runtime::Job>,
     kst: std::collections::HashMap<(i64, i64), [hepmation_physics::weak::mixing::Cx; 2]>,
@@ -101,7 +102,7 @@ struct DecayRt {
     cfg: hepmation_physics::weak::mixing::MixCfg,
 }
 
-fn builtin() -> &'static (Species, Lookup) {
+pub(crate) fn builtin() -> &'static (Species, Lookup) {
     static B: std::sync::OnceLock<(Species, Lookup)> = std::sync::OnceLock::new();
     B.get_or_init(|| {
         let sp = Species::builtin();
@@ -191,6 +192,7 @@ impl Physics {
             hadron: HadronParams::default(),
             fixed: None,
             decay: None,
+            col: None,
         }
     }
 
@@ -954,6 +956,86 @@ impl Physics {
         pn_s[0] = phs.n;
         ln_s[0] = lep.n;
         Ok((out.ok, st.n, out.cx, out.cy))
+    }
+
+    /// One call into the Rust collider (collider.py Collider under
+    /// QCD_PHYS=rust): op names the method, args its arguments. The sim's
+    /// arrays are changed in place; returns (n, flip_hold, bonds, counts
+    /// added, dirty, decay log entries, result).
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn col_call<'py>(&mut self, py: Python<'py>, op: &str, args: &Bound<'py, pyo3::types::PyTuple>,
+                     arrs: &Bound<'py, PyDict>, ev: &Bound<'py, PyDict>, n: usize, prm: &Bound<'py, PyArray1<f64>>,
+                     uidc: &Bound<'py, PyArray1<i64>>, hc: &Bound<'py, PyArray1<i64>>, bonds: Vec<(i64, i64)>,
+                     params: &Bound<'py, PyDict>, t: f64, flip_hold: f64, carried: &Bound<'py, PyArray1<i64>>,
+                     esc: &Bound<'py, PyArray1<i64>>, np_addr: usize, rng_addr: usize)
+                     -> PyResult<(usize, f64, Vec<(i64, i64)>, Vec<(String, i64)>, bool, Vec<(f64, String, String)>, Py<PyAny>)> {
+        use hepmation_physics::collider::ctx::{Ctx, DecRef};
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        state!(arrs, n, st);
+        ph_state!(ev, phs, pn_s);
+        lep_state!(ev, lep, ln_s);
+        fx_state!(ev, fxs, fxn_s);
+        let (ga, gb, gt, gca, gcb, gn) = (i1(ev, "gl_a")?, i1(ev, "gl_b")?, f1(ev, "gl_t")?, i1(ev, "gl_ca")?, i1(ev, "gl_cb")?, i1(ev, "gl_n")?);
+        let (mut ga, mut gb, mut gt, mut gca, mut gcb, mut gn) = (ga.readwrite(), gb.readwrite(), gt.readwrite(), gca.readwrite(), gcb.readwrite(), gn.readwrite());
+        let gns = gn.as_slice_mut()?;
+        let gls = Gl { a: ga.as_slice_mut()?, b: gb.as_slice_mut()?, t: gt.as_slice_mut()?, ca: gca.as_slice_mut()?, cb: gcb.as_slice_mut()?, n: gns[0] };
+        let mut uw = uidc.readwrite();
+        let us = uw.as_slice_mut()?;
+        let mut hw = hc.readwrite();
+        let hs = hw.as_slice_mut()?;
+        let mut pw = prm.readwrite();
+        let prm_s = pw.as_slice_mut()?;
+        let mut cw = carried.readwrite();
+        let car = cw.as_slice_mut()?;
+        let mut ew = esc.readwrite();
+        let esc_s = ew.as_slice_mut()?;
+        let p = crate::collider::col_params(params)?;
+        // SAFETY: both addresses are live rnd_state_t buffers the caller keeps
+        let np = unsafe { NumbaRng::from_addr(np_addr) };
+        let nb = unsafe { NumbaRng::from_addr(rng_addr) };
+        let dec = self.decay.as_mut().map(|rt| DecRef { t: &mut rt.t, d: &rt.d });
+        let mut c = Ctx {
+            fix: fixed,
+            lk: &self.lookup,
+            prm: prm_s.to_vec(),
+            s: st,
+            gl: gls,
+            lep,
+            ph: phs,
+            fx: fxs,
+            uidc: us[0],
+            hc: hs[0],
+            bonds,
+            np,
+            nb,
+            t,
+            p,
+            flip_hold,
+            counts: vec![],
+            carried: [car[0], car[1], car[2], car[3], car[4]],
+            esc: esc_s.to_vec(),
+            dec_log: vec![],
+            dirty: false,
+            dec,
+        };
+        let col = self.col.get_or_insert_with(hepmation_physics::collider::col::Collider::new);
+        let res = crate::collider::col_dispatch(py, col, &mut c, op, args)?;
+        us[0] = c.uidc;
+        hs[0] = c.hc;
+        gns[0] = c.gl.n;
+        pn_s[0] = c.ph.n;
+        ln_s[0] = c.lep.n;
+        fxn_s[0] = c.fx.n;
+        prm_s.copy_from_slice(&c.prm);
+        car.copy_from_slice(&c.carried);
+        esc_s.copy_from_slice(&c.esc);
+        Ok((c.s.n, c.flip_hold, c.bonds, c.counts, c.dirty, c.dec_log, res))
+    }
+
+    /// The Rust collider's state for the Python facade (a dict).
+    fn col_state<'py>(&mut self, py: Python<'py>) -> PyResult<Py<PyAny>> {
+        let col = self.col.get_or_insert_with(hepmation_physics::collider::col::Collider::new);
+        crate::collider::col_state(py, col)
     }
 
     /// Species index of the hadron made of slots m (m[2] < 0: a meson), for checks.

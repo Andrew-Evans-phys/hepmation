@@ -55,6 +55,14 @@ Phase 4 of 7 (nuclear and electromagnetic).
   matches the Python layer bit for bit, drawing from numpy's legacy stream as
   it does. Still in Python: bound muon decay (phase 5, with the weak decays)
   and the drawn virtual photons (phase 6, with the renderer).
+- Phase 5, in progress: the decay engine (hadron, lepton, K and B mixing,
+  nuclear and bound-muon decays) and the collider (cross sections, initial
+  state radiation, the parton shower, Lund fragmentation, parton densities and
+  hard pp processes, e+e- events, W/Z/H flight and decay, pre-hadron
+  formation, the walls as detector, pp collisions, custom beams and
+  photon-hadron collisions by vector-meson dominance) run here, drawing the
+  same random numbers as the Python engine: every collider call of a run
+  matches Python's (random states, counters, events; floats to rounding).
 
 `cargo run --release --example bench_motion -- DIR` times one motion step on a state
 dumped from the Python engine.

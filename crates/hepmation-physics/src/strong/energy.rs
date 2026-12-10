@@ -190,3 +190,86 @@ pub fn relax_pair(e: &Env, s: &mut St, i0: usize, i1: usize, gsep: f64) {
     s.z[i0] = modz(mz - hh * dz, dd);
     s.z[i1] = modz(mz + hh * dz, dd);
 }
+
+/// kernels.bond_total: every gluon bond among the first n particles.
+pub fn bond_total(e: &Env, s: &St, n: usize) -> f64 {
+    let mut en = 0.0;
+    for b in 0..e.nbonds() {
+        let (i, j) = e.bond(b);
+        if i < 0 || j < 0 || i as usize >= n || j as usize >= n {
+            continue;
+        }
+        en += bond_pot(e, s, i as usize, j as usize);
+    }
+    en
+}
+
+/// kernels.cross_with: potential energy of particles i0..i1-1 with the ones
+/// before them, and the gluon bonds with a member among them.
+pub fn cross_with(e: &Env, s: &St, i0: usize, i1: usize) -> f64 {
+    let mut en = 0.0;
+    for i in i0..i1 {
+        for j in 0..i0 {
+            en += cross_energy(e, s, i, j);
+        }
+    }
+    for b in 0..e.nbonds() {
+        let (bi, bj) = e.bond(b);
+        if bi < 0 || bj < 0 || bi as usize >= i1 || bj as usize >= i1 {
+            continue;
+        }
+        if bi as usize >= i0 || bj as usize >= i0 {
+            en += bond_pot(e, s, bi as usize, bj as usize);
+        }
+    }
+    en
+}
+
+/// kernels.cross_total: potential energy between all particles of different
+/// hadrons, plus every gluon bond.
+pub fn cross_total(e: &Env, s: &St, n: usize) -> f64 {
+    let mut en = 0.0;
+    for i in 0..n {
+        for j in i + 1..n {
+            en += cross_energy(e, s, i, j);
+        }
+    }
+    en + bond_total(e, s, n)
+}
+
+/// kernels.quark_masses (Sim.qmass): each particle's inertial weight in quark
+/// masses; `out` must be filled with 1 beforehand (capacity-long).
+pub fn quark_masses(e: &Env, s: &St, n: usize, out: &mut [f64]) {
+    let mut o = Vec::new();
+    crate::sort::argsort_numba(&s.hg[..n], &mut o);
+    let mq_e0 = hepmation_core::units::MQ_E0;
+    let mut i = 0;
+    while i < n {
+        let h = s.hg[o[i]];
+        let mut en = i + 1;
+        while en < n && s.hg[o[en]] == h {
+            en += 1;
+        }
+        let k = en - i;
+        if h >= 0 && (k == 2 || k == 3) {
+            let m = [o[i] as i64, o[i + 1] as i64, if k == 3 { o[i + 2] as i64 } else { -1 }];
+            let dm = k as f64 - e.lk.species_mass(m, s.a, s.fl, s.sp) / mq_e0;
+            let (mut sg, mut px, mut py, mut pz) = (0.0, 0.0, 0.0, 0.0);
+            for &q in &o[i..en] {
+                sg += super::kinematics::gamq(s.vx[q], s.vy[q], s.vz[q]);
+                px += s.vx[q];
+                py += s.vy[q];
+                pz += s.vz[q];
+            }
+            let mq = (sg * sg - (px * px + py * py + pz * pz) / mq_e0).max(1e-30).sqrt();
+            for &q in &o[i..en] {
+                out[q] = 1.0 - dm / mq;
+            }
+        } else {
+            for &q in &o[i..en] {
+                out[q] = 1.0;
+            }
+        }
+        i = en;
+    }
+}

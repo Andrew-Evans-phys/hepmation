@@ -124,4 +124,182 @@ impl<'a> NumbaRng<'a> {
         self.st.has_gauss = 1;
         0.0 + 1.0 * (f * x2)
     }
+    /// numpy legacy random_interval(max): a uniform integer in [0, max]
+    /// (RandomState.shuffle / permutation).
+    pub fn interval(&mut self, max: u64) -> u64 {
+        if max == 0 {
+            return 0;
+        }
+        let mut mask = max;
+        for sh in [1, 2, 4, 8, 16, 32] {
+            mask |= mask >> sh;
+        }
+        assert!(max <= 0xffff_ffff);
+        loop {
+            let v = (self.next_u32() as u64) & mask;
+            if v <= max {
+                return v;
+            }
+        }
+    }
+
+    /// np.random.permutation(n) (legacy RandomState)
+    pub fn permutation(&mut self, n: usize) -> Vec<usize> {
+        let mut a: Vec<usize> = (0..n).collect();
+        for i in (1..n).rev() {
+            let j = self.interval(i as u64) as usize;
+            a.swap(i, j);
+        }
+        a
+    }
+
+    /// legacy_standard_exponential
+    pub fn exponential(&mut self) -> f64 {
+        -(1.0 - self.random()).ln()
+    }
+
+    /// legacy_standard_gamma
+    pub fn gamma(&mut self, shape: f64) -> f64 {
+        if shape == 1.0 {
+            return self.exponential();
+        }
+        if shape == 0.0 {
+            return 0.0;
+        }
+        if shape < 1.0 {
+            loop {
+                let u = self.random();
+                let v = self.exponential();
+                if u <= 1.0 - shape {
+                    let x = crate::pymath::cpow(u, 1.0 / shape);
+                    if x <= v {
+                        return x;
+                    }
+                } else {
+                    let y = -((1.0 - u) / shape).ln();
+                    let x = crate::pymath::cpow(1.0 - shape + shape * y, 1.0 / shape);
+                    if x <= v + y {
+                        return x;
+                    }
+                }
+            }
+        }
+        let b = shape - 1.0 / 3.0;
+        let c = 1.0 / (9.0 * b).sqrt();
+        loop {
+            let (mut x, mut v);
+            loop {
+                x = self.normal();
+                v = 1.0 + c * x;
+                if v > 0.0 {
+                    break;
+                }
+            }
+            v = v * v * v;
+            let u = self.random();
+            if u < 1.0 - 0.0331 * (x * x) * (x * x) {
+                return b * v;
+            }
+            if u.ln() < 0.5 * x * x + b * (1.0 - v + v.ln()) {
+                return b * v;
+            }
+        }
+    }
+
+    /// np.random.beta(a, b) (legacy)
+    pub fn beta(&mut self, a: f64, b: f64) -> f64 {
+        if a <= 1.0 && b <= 1.0 {
+            loop {
+                let u = self.random();
+                let v = self.random();
+                let x = crate::pymath::cpow(u, 1.0 / a);
+                let y = crate::pymath::cpow(v, 1.0 / b);
+                let xpy = x + y;
+                if xpy <= 1.0 && u + v > 0.0 {
+                    if xpy > 0.0 {
+                        return x / xpy;
+                    }
+                    let mut logx = u.ln() / a;
+                    let mut logy = v.ln() / b;
+                    let logm = if logx > logy { logx } else { logy };
+                    logx -= logm;
+                    logy -= logm;
+                    return (logx - (logx.exp() + logy.exp()).ln()).exp();
+                }
+            }
+        }
+        let ga = self.gamma(a);
+        let gb = self.gamma(b);
+        ga / (ga + gb)
+    }
+
+    /// np.random.poisson(lam) (legacy: PTRS above 10, multiplication below)
+    pub fn poisson(&mut self, lam: f64) -> i64 {
+        if lam >= 10.0 {
+            let slam = lam.sqrt();
+            let loglam = lam.ln();
+            let b = 0.931 + 2.53 * slam;
+            let a = -0.059 + 0.02483 * b;
+            let invalpha = 1.1239 + 1.1328 / (b - 3.4);
+            let vr = 0.9277 - 3.6224 / (b - 2.0);
+            loop {
+                let u = self.random() - 0.5;
+                let v = self.random();
+                let us = 0.5 - u.abs();
+                let k = ((2.0 * a / us + b) * u + lam + 0.43).floor() as i64;
+                if us >= 0.07 && v <= vr {
+                    return k;
+                }
+                if k < 0 || (us < 0.013 && v > us) {
+                    continue;
+                }
+                if v.ln() + invalpha.ln() - (a / (us * us) + b).ln() <= -lam + k as f64 * loglam - loggam(k as f64 + 1.0) {
+                    return k;
+                }
+            }
+        }
+        if lam == 0.0 {
+            return 0;
+        }
+        let enlam = (-lam).exp();
+        let mut x = 0;
+        let mut prod = 1.0;
+        loop {
+            prod *= self.random();
+            if prod > enlam {
+                x += 1;
+            } else {
+                return x;
+            }
+        }
+    }
+}
+
+/// numpy's random_loggam
+fn loggam(x: f64) -> f64 {
+    const A: [f64; 10] = [
+        8.333333333333333e-02, -2.777777777777778e-03, 7.936507936507937e-04, -5.952380952380952e-04,
+        8.417508417508418e-04, -1.917526917526918e-03, 6.410256410256410e-03, -2.955065359477124e-02,
+        1.796443723688307e-01, -1.39243221690590e+00,
+    ];
+    if x == 1.0 || x == 2.0 {
+        return 0.0;
+    }
+    let n = if x < 7.0 { (7.0 - x) as i64 } else { 0 };
+    let mut x0 = x + n as f64;
+    let x2 = (1.0 / x0) * (1.0 / x0);
+    let xp = 2.0 * std::f64::consts::PI;
+    let mut gl0 = A[9];
+    for k in (0..9).rev() {
+        gl0 *= x2;
+        gl0 += A[k];
+    }
+    let mut gl = gl0 / x0 + 0.5 * xp.ln() + (x0 - 0.5) * x0.ln() - x0;
+    if x < 7.0 {
+        for _ in 1..=n {
+            gl -= (x0 - 1.0).ln();
+            x0 -= 1.0;
+        }
+    }
+    gl
 }

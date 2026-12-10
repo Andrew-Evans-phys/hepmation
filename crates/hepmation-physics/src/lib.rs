@@ -4,6 +4,7 @@
 //! replaces; while the port runs, both engines must agree.
 
 pub mod cells;
+pub mod collider;
 pub mod em;
 pub mod hadron;
 pub mod inertia;
