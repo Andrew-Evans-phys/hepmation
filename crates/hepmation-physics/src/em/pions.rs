@@ -181,7 +181,11 @@ impl C {
 
 /// kernels.yuk_fold: (Y, dY/dr) of the Yukawa folded over two Gaussian sources.
 fn yuk_fold(k: &C, r: f64, lam: f64) -> (f64, f64) {
-    let w = k.w_ms;
+    yuk_fold_w(k.w_ms, r, lam)
+}
+
+/// yuk_fold with the source width w (W_MS) given.
+pub fn yuk_fold_w(w: f64, r: f64, lam: f64) -> (f64, f64) {
     let r = if r < 0.05 { 0.05 } else { r };
     let a = w / lam;
     let s2 = 2.0f64.sqrt();

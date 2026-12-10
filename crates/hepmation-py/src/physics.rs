@@ -25,6 +25,11 @@ fn get<'py, T: FromPyObjectOwned<'py>>(d: &Bound<'py, PyDict>, k: &str) -> PyRes
     d.get_item(k)?.ok_or_else(|| PyKeyError::new_err(k.to_string()))?.extract::<T>().map_err(Into::into)
 }
 
+fn chan_tuple(c: &hepmation_physics::weak::tables::Channel) -> ChanTuple {
+    (c.kind.name().to_string(), c.heir.clone(), c.hadrons.clone(), c.leptons.clone(), c.photons, c.gamma, c.text.clone(),
+     c.fixed, c.string, c.gluons.map(|g| g.to_string()))
+}
+
 type ChanTuple = (String, Option<Vec<i64>>, Vec<Vec<(i64, i64)>>, Vec<i64>, i64, f64, String, Option<f64>, bool, Option<String>);
 
 fn f1<'py>(d: &Bound<'py, PyDict>, k: &str) -> PyResult<Bound<'py, PyArray1<f64>>> {
@@ -82,6 +87,24 @@ pub struct Physics {
     lookup: Lookup,
     hadron: HadronParams,
     fixed: Option<Fixed>,
+    decay: Option<DecayRt>,
+}
+
+/// The decay engine's tables, the excited-split thresholds and this step's jobs.
+struct DecayRt {
+    t: hepmation_physics::weak::tables::Tables<'static>,
+    d: hepmation_physics::weak::tables::DecayTables,
+    thr: std::collections::HashMap<(i64, i64), f64>,
+    jobs: Vec<hepmation_physics::weak::runtime::Job>,
+}
+
+fn builtin() -> &'static (Species, Lookup) {
+    static B: std::sync::OnceLock<(Species, Lookup)> = std::sync::OnceLock::new();
+    B.get_or_init(|| {
+        let sp = Species::builtin();
+        let lk = Lookup::new(&sp);
+        (sp, lk)
+    })
 }
 
 macro_rules! state {
@@ -164,6 +187,7 @@ impl Physics {
             lookup: Lookup::new(&Species::builtin()),
             hadron: HadronParams::default(),
             fixed: None,
+            decay: None,
         }
     }
 
@@ -609,18 +633,90 @@ impl Physics {
         let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
         let r = Rates { pi_rate: get(rates, "piRate")?, em_rate: get(rates, "emRate")?, weak_n: get(rates, "weakN")?,
                         weak_exp: get(rates, "weakExp")? };
-        let sp = Species::builtin();
-        let mut t = Tables::new(&sp, &self.lookup, fixed.table("QF3"), fixed.table("MQ_HF"));
+        let b = builtin();
+        let mut t = Tables::new(&b.0, &b.1, fixed.table("QF3"), fixed.table("MQ_HF"));
         let d = build(&mut t, r);
         let mut keys: Vec<i64> = d.chan.keys().copied().collect();
         keys.sort();
         let out = keys.iter().map(|k| {
-            let chs = d.chan[k].iter().map(|c| (c.kind.name().to_string(), c.heir.clone(), c.hadrons.clone(),
-                                                c.leptons.clone(), c.photons, c.gamma, c.text.clone(), c.fixed,
-                                                c.string, c.gluons.map(|g| g.to_string()))).collect();
+            let chs = d.chan[k].iter().map(chan_tuple).collect();
             (*k, d.rate[k], chs, hepmation_physics::weak::tables::weights(&d.chan[k], &d.rates, d.gamma_n))
         }).collect();
-        Ok((d.gamma_n, out))
+        let gn = d.gamma_n;
+        self.decay = Some(DecayRt { t, d, thr: Default::default(), jobs: Vec::new() });
+        Ok((gn, out))
+    }
+
+    /// weak.Decays.decay_hadrons up to its jobs (kept here; returns how many).
+    /// n1s_m / n1s_a: 1s electrons / positrons at each quark's atom; zero_keys:
+    /// species whose decays run elsewhere (neutral K and B: mixing); p:
+    /// piRate sigmaS rBreak maxN rPi gPi.
+    #[allow(clippy::too_many_arguments)]
+    fn decay_plan<'py>(&mut self, arrs: &Bound<'py, PyDict>, n: usize, prm: PyReadonlyArray1<'py, f64>,
+                       n1s_m: Vec<i64>, n1s_a: Vec<i64>, zero_keys: Vec<i64>, p: &Bound<'py, PyDict>, dt: f64,
+                       np_addr: usize) -> PyResult<usize> {
+        use hepmation_physics::weak::runtime::{plan, Params};
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        let rt = self.decay.as_mut().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call decay_tables first"))?;
+        let pp = Params { pi_rate: get(p, "piRate")?, sigma_s: get(p, "sigmaS")?, r_break: get(p, "rBreak")?,
+                          max_n: get::<f64>(p, "maxN")? as usize, r_pi: get(p, "rPi")?, g_pi: get(p, "gPi")? };
+        state!(arrs, n, st);
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        // SAFETY: a live rnd_state_t buffer the caller keeps
+        let mut np = unsafe { NumbaRng::from_addr(np_addr) };
+        rt.jobs = plan(&env, &st, &mut rt.t, &rt.d, &mut rt.thr, &mut np, &n1s_m, &n1s_a, &zero_keys, &pp, dt);
+        Ok(rt.jobs.len())
+    }
+
+    /// Run job k of decay_plan. Returns (status, n, done, gluon): status 0
+    /// nothing happened, 1 decayed (done = (kind, text, cx, cy, ec), ec the
+    /// (uid, lepton kind) of a captured bound lepton or None), 2 a gluon
+    /// channel for the collider (gluon = (idx, qs, channel, shift, extra,
+    /// others)).
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn decay_run<'py>(&mut self, k: usize, arrs: &Bound<'py, PyDict>, ev: &Bound<'py, PyDict>, n: usize,
+                      prm: PyReadonlyArray1<'py, f64>, uidc: &Bound<'py, PyArray1<i64>>, hc: &Bound<'py, PyArray1<i64>>,
+                      bonded: Vec<i64>, max_n: usize, np_addr: usize, rng_addr: usize)
+                      -> PyResult<(i64, usize, Option<(String, String, f64, f64, Option<(i64, i64)>)>,
+                                   Option<(Vec<usize>, Vec<(i64, i64)>, ChanTuple, f64, f64, Vec<usize>)>)> {
+        use hepmation_physics::weak::exec::World;
+        use hepmation_physics::weak::runtime::{run_job, JobOut};
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        let rt = self.decay.as_mut().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call decay_tables first"))?;
+        state!(arrs, n, st);
+        ph_state!(ev, phs, pn_s);
+        lep_state!(ev, lep, ln_s);
+        let (ga, gb, gt, gca, gcb, gn) = (i1(ev, "gl_a")?, i1(ev, "gl_b")?, f1(ev, "gl_t")?, i1(ev, "gl_ca")?, i1(ev, "gl_cb")?, i1(ev, "gl_n")?);
+        let (mut ga, mut gb, mut gt, mut gca, mut gcb, mut gn) = (ga.readwrite(), gb.readwrite(), gt.readwrite(), gca.readwrite(), gcb.readwrite(), gn.readwrite());
+        let gns = gn.as_slice_mut()?;
+        let mut gls = Gl { a: ga.as_slice_mut()?, b: gb.as_slice_mut()?, t: gt.as_slice_mut()?, ca: gca.as_slice_mut()?, cb: gcb.as_slice_mut()?, n: gns[0] };
+        let mut uw = uidc.readwrite();
+        let us = uw.as_slice_mut()?;
+        let mut hw = hc.readwrite();
+        let hs = hw.as_slice_mut()?;
+        let (mut uv, mut hv) = (us[0], hs[0]);
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        // SAFETY: both addresses are live rnd_state_t buffers the caller keeps
+        let mut np = unsafe { NumbaRng::from_addr(np_addr) };
+        let mut nb = unsafe { NumbaRng::from_addr(rng_addr) };
+        let bset: std::collections::HashSet<i64> = bonded.into_iter().collect();
+        let job = rt.jobs.get(k).ok_or_else(|| pyo3::exceptions::PyIndexError::new_err("no such decay job"))?;
+        let out = {
+            let mut wd = World { e: &env, s: &mut st, gl: &mut gls, lep: &mut lep, ph: &mut phs, uidc: &mut uv, hc: &mut hv };
+            run_job(&mut wd, &mut rt.t, &rt.d, &mut np, &mut nb, &bset, max_n, job)
+        };
+        us[0] = uv;
+        hs[0] = hv;
+        gns[0] = gls.n;
+        pn_s[0] = phs.n;
+        ln_s[0] = lep.n;
+        Ok(match out {
+            JobOut::Skip => (0, st.n, None, None),
+            JobOut::Done { kind, text, cx, cy, ec } => (1, st.n, Some((kind.name().to_string(), text, cx, cy, ec)), None),
+            JobOut::Gluon { idx, qs, ch, shift, extra, others } => (2, st.n, None, Some((idx, qs, chan_tuple(&ch), shift, extra, others))),
+        })
     }
 
     /// weak.Decays.execute after the pick, in Rust: decay the hadron of

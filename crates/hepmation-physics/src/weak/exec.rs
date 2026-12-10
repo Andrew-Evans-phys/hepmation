@@ -11,7 +11,7 @@
 
 use super::tables::{lep_m, lowest, species, Channel, Q, LEPTON_CONJ};
 use crate::em::leptons::Lep;
-use crate::pymath::{py_sum, pymod};
+use crate::pymath::{np_sum, py_sum, pymod};
 use crate::strong::energy::{hadron_energy, local_energy};
 use crate::strong::env::{Env, St};
 use crate::strong::events::{Gl, Ph};
@@ -215,7 +215,7 @@ impl World<'_, '_> {
         let dy: Vec<f64> = ii.iter().map(|&i| pymod(self.s.y[i] - y0 + h / 2.0, h) - h / 2.0).collect();
         let dz: Vec<f64> = ii.iter().map(|&i| self.dz(self.s.z[i] - z0)).collect();
         let k = ii.len() as f64;
-        let mean = |v: &[f64]| v.iter().fold(0.0, |s, x| s + x) / k;
+        let mean = |v: &[f64]| np_sum(v) / k;
         let (cx, cy, cz) = (mean(&dx), mean(&dy), mean(&dz));
         let sq = |i: usize, j: usize| {
             (dx[i] - dx[j]) * (dx[i] - dx[j]) + (dy[i] - dy[j]) * (dy[i] - dy[j]) + (dz[i] - dz[j]) * (dz[i] - dz[j])
@@ -405,9 +405,10 @@ pub fn execute(wd: &mut World, np: &mut NumbaRng, nb: &mut NumbaRng, idx: &[usiz
     let e_avail = (e_par * e_par - dot3(&p_par, &p_par)).max(0.0).sqrt() + shift;
     let (x0, y0, z0) = (wd.s.x[idx[0]], wd.s.y[idx[0]], wd.s.z[idx[0]]);
     let k = idx.len() as f64;
-    let cx = x0 + idx.iter().fold(0.0, |s, &i| s + (pymod(wd.s.x[i] - x0 + w / 2.0, w) - w / 2.0)) / k;
-    let cy = y0 + idx.iter().fold(0.0, |s, &i| s + (pymod(wd.s.y[i] - y0 + h / 2.0, h) - h / 2.0)) / k;
-    let cz = z0 + idx.iter().fold(0.0, |s, &i| s + wd.dz(wd.s.z[i] - z0)) / k;
+    let gx: Vec<f64> = idx.iter().map(|&i| pymod(wd.s.x[i] - x0 + w / 2.0, w) - w / 2.0).collect();
+    let gy: Vec<f64> = idx.iter().map(|&i| pymod(wd.s.y[i] - y0 + h / 2.0, h) - h / 2.0).collect();
+    let gz: Vec<f64> = idx.iter().map(|&i| wd.dz(wd.s.z[i] - z0)).collect();
+    let (cx, cy, cz) = (x0 + np_sum(&gx) / k, y0 + np_sum(&gy) / k, z0 + np_sum(&gz) / k);
     let fail = ExecOut { ok: false, cx, cy };
     let old_fl: Vec<i64> = idx.iter().map(|&i| wd.s.fl[i]).collect();
     let old_sp: Vec<i64> = idx.iter().map(|&i| wd.s.sp[i]).collect();
