@@ -226,7 +226,14 @@ fn species(py: Python<'_>) -> PyResult<Py<PyAny>> {
     Ok(d.into_any().unbind())
 }
 
+/// The collider's custom-beam labels, in colA/colB order.
+#[pyfunction]
+fn beam_labels() -> Vec<&'static str> {
+    hepmation_physics::collider::beams::BEAMS.iter().map(|b| b.2).collect()
+}
+
 #[pymodule]
+#[pyo3(name = "_native")]
 fn hepmation(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("BACKEND", BACKEND)?;
     m.add("PRODUCT_NAME", hepmation_core::PRODUCT_NAME)?;
@@ -234,6 +241,7 @@ fn hepmation(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("E0_MEV", units::E0_MEV)?;
     m.add("P0_MEV", units::P0_MEV)?;
     m.add("C_LIGHT", units::C_LIGHT)?;
+    m.add("CONSTS_JSON", hepmation_engine::consts::raw())?;
     m.add_class::<State>()?;
     m.add_class::<Rng>()?;
     m.add_class::<physics::Physics>()?;
@@ -241,6 +249,7 @@ fn hepmation(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<render::Renderer>()?;
     m.add_function(wrap_pyfunction!(philox4x64, m)?)?;
     m.add_function(wrap_pyfunction!(species, m)?)?;
+    m.add_function(wrap_pyfunction!(beam_labels, m)?)?;
     m.add_function(wrap_pyfunction!(collider::collider_gen, m)?)?;
     Ok(())
 }

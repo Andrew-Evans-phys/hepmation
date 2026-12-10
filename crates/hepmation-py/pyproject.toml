@@ -11,5 +11,6 @@ dependencies = ["numpy>=2.0"]
 dynamic = ["version"]
 
 [tool.maturin]
-module-name = "hepmation"
+module-name = "hepmation._native"
+python-source = "python"
 features = ["pyo3/extension-module"]

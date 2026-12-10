@@ -312,9 +312,17 @@ impl Canvas {
 
 static FONT: &[u8] = include_bytes!("../data/DejaVuSans-Bold.ttf");
 
+static FONT_REG: &[u8] = include_bytes!("../data/DejaVuSans.ttf");
+
 pub fn font() -> &'static FontRef<'static> {
     static F: OnceLock<FontRef<'static>> = OnceLock::new();
     F.get_or_init(|| FontRef::try_from_slice(FONT).expect("font"))
+}
+
+/// The regular (not bold) face, for captions.
+pub fn font_regular() -> &'static FontRef<'static> {
+    static F: OnceLock<FontRef<'static>> = OnceLock::new();
+    F.get_or_init(|| FontRef::try_from_slice(FONT_REG).expect("font"))
 }
 
 /// A rendered line of text: coverage mask laid out like a pygame text
@@ -330,7 +338,11 @@ pub struct Mask {
 
 /// Render text at a pygame font size of px (the em size in pixels).
 pub fn text_mask(s: &str, px: f64) -> Mask {
-    let f = font();
+    text_mask_in(font(), s, px)
+}
+
+/// text_mask in a given face.
+pub fn text_mask_in(f: &FontRef<'static>, s: &str, px: f64) -> Mask {
     let em = f.units_per_em().unwrap_or(2048.0);
     let scale = PxScale::from((px * f.height_unscaled() as f64 / em as f64) as f32);
     let sf = f.as_scaled(scale);

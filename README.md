@@ -16,7 +16,10 @@ engine reproduces its physics; `MODEL.md` there is the physics spec.
 | --- | --- |
 | `crates/hepmation-core` | units, permanent ids, counter-based random numbers (Philox4x64-10), periodic neighbor grid, species tables, particle state |
 | `crates/hepmation-physics` | forces between quarks and inside hadrons, gluon-kink bonds, pairwise thermostat, integrator, hadron inertia |
-| `crates/hepmation-py` | Python module `hepmation` (PyO3, built with maturin) |
+| `crates/hepmation-engine` | the whole sim state and step (presets, spawning, collider, decays, atoms) |
+| `crates/hepmation-render` | wgpu drawing of the stage, HUD panels and bloom, on screen and offscreen |
+| `crates/hepmation-app` | the native app (egui): `cargo run --release -p hepmation-app [scene]` |
+| `crates/hepmation-py` | Python module `hepmation` (PyO3, built with maturin): engine, renderer, scene director |
 | `data/species.toml` | baryons, mesons, leptons (generated from the Python engine by `tools/export_tables.py`) |
 
 ## Physics model
@@ -92,6 +95,20 @@ pip install target/wheels/hepmation-*.whl
 ```
 
 CI builds wheels for Windows, macOS and Linux on every push.
+
+## Rendering scenes
+
+Scene scripts (subclasses of `hepmation.director.Scene`, in the spirit of
+manim) render to video on the native engine; frames are piped to ffmpeg
+(`$HEPMATION_FFMPEG`, imageio-ffmpeg's bundled one, or the one on PATH):
+
+```sh
+python -m hepmation.render scenes/examples.py ZBoson -ql -p    # 480p15, then open it
+python -m hepmation.render scenes/examples.py -qh              # every scene, 1080p60
+```
+
+Scripts written for the old director (`from color_charge.director import
+Scene`) run unchanged.
 
 ## License
 

@@ -218,9 +218,11 @@ impl Engine {
     /// Engine.load: the scene `preset` (scale, seed), as the Python engine
     /// builds it. Returns the engine (the cooling temperature is `cool_t`).
     #[staticmethod]
-    #[pyo3(signature = (preset, scale=1.0, seed=None))]
-    fn load(preset: &str, scale: f64, seed: Option<u64>) -> Self {
-        let (e, cool) = NEngine::load(preset, scale, seed);
+    #[pyo3(signature = (preset, scale = 1.0, seed = None, set = None))]
+    fn load(preset: &str, scale: f64, seed: Option<u64>, set: Option<HashMap<String, f64>>) -> Self {
+        let set: Vec<(String, f64)> = set.unwrap_or_default().into_iter().collect();
+        let refs: Vec<(&str, f64)> = set.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        let (e, cool) = NEngine::load_with(preset, scale, seed, &refs);
         Engine { e, cool }
     }
 
@@ -337,6 +339,107 @@ impl Engine {
     fn rng_out(&self, nb_addr: usize, np_addr: usize) {
         write_state(&self.e.nb, nb_addr);
         write_state(&self.e.np, np_addr);
+    }
+
+    /// Sim.add: one quark.
+    #[pyo3(signature = (x, y, c, anti=false, vx=0.0, vy=0.0, flav=0, spin=0, z=None, vz=0.0))]
+    #[allow(clippy::too_many_arguments)]
+    fn add(&mut self, x: f64, y: f64, c: i64, anti: bool, vx: f64, vy: f64, flav: i64, spin: i64, z: Option<f64>, vz: f64) -> bool {
+        self.e.add(x, y, c, anti as i64, vx, vy, flav, spin, z, vz)
+    }
+
+    /// Remove quark i (Sim.remove).
+    fn remove(&mut self, i: usize) {
+        self.e.remove(i);
+    }
+
+    /// One parameter, or `default` when unset.
+    #[pyo3(signature = (key, default=0.0))]
+    fn get(&self, key: &str, default: f64) -> f64 {
+        self.e.w.p.get(key, default)
+    }
+
+    /// All parameters as a dict.
+    fn params<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let d = PyDict::new(py);
+        for (k, v) in &self.e.w.p.0 {
+            d.set_item(k, *v)?;
+        }
+        Ok(d)
+    }
+
+    /// A copy of one live quark array (first n entries): x y z vx vy vz
+    /// (float), uid c a fl hg label nlabel kinds (int; label/nlabel/kinds as of
+    /// the last classify).
+    fn array<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyAny>> {
+        let w = &self.e.w;
+        let n = w.n;
+        let q = &w.q;
+        let f = |v: &Vec<f64>| v[..n].to_vec().into_pyarray(py).into_any();
+        let i = |v: &Vec<i64>, m: usize| v[..m.min(v.len())].to_vec().into_pyarray(py).into_any();
+        Ok(match name {
+            "x" => f(&q.x),
+            "y" => f(&q.y),
+            "z" => f(&q.z),
+            "vx" => f(&q.vx),
+            "vy" => f(&q.vy),
+            "vz" => f(&q.vz),
+            "uid" => i(&q.uid, n),
+            "c" => i(&q.c, n),
+            "a" => i(&q.a, n),
+            "fl" => i(&q.fl, n),
+            "hg" => i(&q.hg, n),
+            "label" => i(&w.cl.label, n),
+            "nlabel" => i(&w.ncl_n.label, n),
+            "kinds" => i(&w.cl.kinds, w.cl.n),
+            "nkinds" => i(&w.ncl_n.kinds, w.ncl_n.n),
+            _ => return Err(PyKeyError::new_err(name.to_string())),
+        })
+    }
+
+    /// Add (dvx, dvy, dvz) to the velocities of quarks idx (Group.kick).
+    #[pyo3(signature = (idx, dvx, dvy, dvz=0.0))]
+    fn kick(&mut self, idx: Vec<usize>, dvx: f64, dvy: f64, dvz: f64) {
+        let n = self.e.w.n;
+        let q = &mut self.e.w.q;
+        for i in idx.into_iter().filter(|&i| i < n) {
+            q.vx[i] += dvx;
+            q.vy[i] += dvy;
+            q.vz[i] += dvz;
+        }
+    }
+
+    /// The nuclei the atoms layer sees: [(x, y, Z, A)], biggest A first.
+    fn nuclei(&self) -> Vec<(f64, f64, i64, i64)> {
+        let mut v: Vec<_> = self.e.atoms.nuc.iter().map(|n| (n.0, n.1, n.3, n.4)).collect();
+        v.sort_by(|a, b| b.3.cmp(&a.3));
+        v
+    }
+
+    /// Collider.fire: one beam crossing; False while one is in flight.
+    fn fire(&mut self) -> bool {
+        self.e.col_op(|col, c| col.fire(c))
+    }
+
+    /// Collider.pending: the time the beams meet, while they close in.
+    #[getter]
+    fn col_pending(&self) -> Option<f64> {
+        self.e.col.pending
+    }
+
+    /// Collider.reset_stats
+    fn reset_stats(&mut self) {
+        self.e.col.reset_stats();
+    }
+
+    /// The decay log (Decays.log): [(t, kind, text)], oldest first.
+    fn log(&self) -> Vec<(f64, String, String)> {
+        self.e.log.iter().cloned().collect()
+    }
+
+    /// Collider event log: [(t, text)], oldest first.
+    fn events(&self) -> Vec<(f64, String)> {
+        self.e.col.events.iter().map(|e| (e.t, e.text.clone())).collect()
     }
 
     #[getter]

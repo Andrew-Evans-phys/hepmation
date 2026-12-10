@@ -185,7 +185,7 @@ impl Scene {
         if self.texts.len() > 3000 {
             self.texts.clear();
         }
-        let m = text_mask(t, size);
+        let m = text_mask_in(font_regular(), t, size);
         let mut px = Vec::with_capacity((m.w * m.h * 4) as usize);
         for a in &m.a {
             px.extend_from_slice(&[col[0] as u8, col[1] as u8, col[2] as u8, (a * 255.0).round() as u8]);
@@ -226,8 +226,9 @@ impl Scene {
         st.fill(gpu, [0.0, 0.0, 0.0]);
         add.fill(gpu, [0.0, 0.0, 0.0]);
         let lw = pyround(ls).max(1) as f32;
+        let mut grid_fm = None;
         if v.show.grid {
-            self.draw_grid(st, &c, &mut texts);
+            grid_fm = self.draw_grid(st, &c, &mut texts);
         }
         let n = wd.n;
         // hadron halos
@@ -342,6 +343,10 @@ impl Scene {
             }
             texts.push(Text { x: (bx + l + 8.0) as f64, y: (by - 9.0) as f64, text: "1 fm".into(), col: MUTE, size: 13.0,
                               center: false });
+            if let Some(g) = grid_fm.filter(|_| v.show.grid) {
+                texts.push(Text { x: (bx + l + 46.0) as f64, y: (by - 9.0) as f64, text: format!("grid {} fm", crate::hud::fmt_g(g, 6)),
+                                  col: MUTE, size: 13.0, center: false });
+            }
         }
         if v.zoom > 1.0 && v.show.hud {
             texts.push(Text { x: 14.0, y: v.h as f64 - 38.0,
@@ -393,10 +398,10 @@ impl Scene {
         }
     }
 
-    fn draw_grid(&self, st: &mut Layer, c: &Ctx, _texts: &mut Vec<Text>) {
+    fn draw_grid(&self, st: &mut Layer, c: &Ctx, _texts: &mut Vec<Text>) -> Option<f64> {
         let unit = if c.strings { 1.0 / k("L0_FM") } else { 10.0 };
         let Some(step) = [0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0].into_iter()
-            .find(|m| m * unit * c.s >= 45.0) else { return };
+            .find(|m| m * unit * c.s >= 45.0) else { return None };
         let g = step * unit;
         let (sw, sh) = (c.v.w as f64, c.v.h as f64);
         let (wx0, wy0) = if c.v.zoom <= 1.0 { (0.0, 0.0) } else { c.v.cam };
@@ -415,6 +420,7 @@ impl Scene {
                 vv += g;
             }
         }
+        if c.strings { Some(step) } else { None }
     }
 
     fn pion_pairs(&mut self, add: &mut Layer, c: &Ctx, items: &mut Vec<(Image, f32, f32)>) {

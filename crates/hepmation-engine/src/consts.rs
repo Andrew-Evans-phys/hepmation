@@ -70,6 +70,11 @@ pub struct Data {
 
 static RAW: &str = include_str!("../data/consts.json");
 
+/// The embedded constants file (JSON), as dumped by tools/dump_consts.py.
+pub fn raw() -> &'static str {
+    RAW
+}
+
 /// The embedded constants (parsed once).
 pub fn data() -> &'static Data {
     static D: OnceLock<Data> = OnceLock::new();
