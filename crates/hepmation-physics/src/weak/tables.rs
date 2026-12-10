@@ -172,12 +172,22 @@ pub struct Channel {
     pub fixed: Option<f64>,
     pub string: bool,
     pub gluons: Option<&'static str>,
+    /// a transition between meson levels: the heir's spins and mass (MeV)
+    pub heir_sp: Option<Vec<i64>>,
+    pub heir_m: Option<f64>,
+    /// the heir's meson level (levels.rs), when not a ground state
+    pub heir_lv: Option<usize>,
+    /// a level's own mass (MeV): the decay's kinematics use it in place of the
+    /// fluctuating invariant mass of the stretched string (the sim's energy is
+    /// then made exact by set_motion)
+    pub m_nom: Option<f64>,
 }
 
 impl Channel {
-    fn new(kind: Kind, heir: Option<Vec<i64>>, hadrons: Vec<Vec<Q>>, leptons: Vec<i64>, photons: i64, gamma: f64,
+    pub fn new(kind: Kind, heir: Option<Vec<i64>>, hadrons: Vec<Vec<Q>>, leptons: Vec<i64>, photons: i64, gamma: f64,
            text: String) -> Self {
-        Channel { kind, heir, hadrons, leptons, photons, gamma, text, fixed: None, string: false, gluons: None }
+        Channel { kind, heir, hadrons, leptons, photons, gamma, text, fixed: None, string: false, gluons: None, heir_sp: None,
+                  heir_m: None, heir_lv: None, m_nom: None }
     }
 }
 
@@ -199,6 +209,8 @@ pub struct Tables<'a> {
     mq_hf: Vec<f64>,
     strong_cache: HashMap<(Vec<Q>, Vec<i64>), Vec<Split>>,
     g_m1_ref: f64,
+    /// light meson levels made as such: the smaller quark uid -> level index
+    pub tags: HashMap<i64, usize>,
 }
 
 /// One two-hadron split strong() weighs: names, heir flavors, meson, masses.
@@ -335,7 +347,8 @@ type IsoKey = (usize, i64, Vec<Q>, u64, i64);
 
 impl<'a> Tables<'a> {
     pub fn new(sp: &'a Species, lk: &'a Lookup, qf3: &[f64], mq_hf: &[f64]) -> Self {
-        let mut t = Tables { sp, lk, qf3: qf3.to_vec(), mq_hf: mq_hf.to_vec(), strong_cache: HashMap::new(), g_m1_ref: 0.0 };
+        let mut t = Tables { sp, lk, qf3: qf3.to_vec(), mq_hf: mq_hf.to_vec(), strong_cache: HashMap::new(), g_m1_ref: 0.0,
+                            tags: HashMap::new() };
         let s0 = t.bar_index("Σ⁰");
         let l0 = t.bar_index("Λ");
         t.g_m1_ref = t.m1_width(&[(FL_U, 0), (FL_D, 0), (FL_S, 0)], sp.baryons[s0].mass_mev, sp.baryons[l0].mass_mev,

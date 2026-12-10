@@ -15,6 +15,7 @@ pub mod hard;
 pub mod lund;
 pub mod shower;
 pub mod xsec;
+pub mod reso;
 
 use crate::strong::numba_rng::NumbaRng;
 use std::sync::atomic::{AtomicU64, Ordering};

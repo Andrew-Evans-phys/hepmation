@@ -108,6 +108,7 @@ pub struct HepApp {
     stage_size: (u32, u32),
     last_fps: (Instant, u64, f64),
     studio: crate::studio::Studio,
+    picker: crate::res_picker::Picker,
     page: Page,
     /// the page Studio was opened from
     back: Page,
@@ -141,6 +142,7 @@ impl HepApp {
         studio.media_dir = st.media_dir.clone();
         let mut app = HepApp {
             studio,
+            picker: Default::default(),
             page,
             back: page,
             was_running: true,
@@ -642,7 +644,7 @@ impl HepApp {
     fn collider_side(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             egui::CollapsingHeader::new("Collider").default_open(true).show(ui, |ui| {
-                crate::collider_ui::panel(ui, &mut self.e, &mut |ui, e, k| slider(ui, e, k));
+                crate::collider_ui::panel(ui, &mut self.e, &mut self.picker, &mut |ui, e, k| slider(ui, e, k));
             });
             egui::CollapsingHeader::new("Display").default_open(false).show(ui, |ui| self.display_ui(ui));
             self.physics_sections(ui);

@@ -865,6 +865,14 @@ fn nearest_anticolor(g: [&[f64]; 3], nx: &[f64], ny: &[f64], sel: &[usize], w: f
 /// hadron and particle id counters.
 #[allow(clippy::too_many_arguments)]
 pub fn hadron_ef(e: &Env, s: &mut St, rng: &mut NumbaRng, fx: &mut Fx, hc: &mut i64, uidc: &mut i64, hm: &[[i64; 3]], nh: usize, dt: f64) -> EfOut {
+    hadron_ef_keep(e, s, rng, fx, hc, uidc, hm, nh, dt, &std::collections::HashSet::new())
+}
+
+/// hadron_ef with `keep`: quark uids of hadrons the string breaking leaves
+/// alone (meson levels made as such, which decay by their own channels).
+#[allow(clippy::too_many_arguments)]
+pub fn hadron_ef_keep(e: &Env, s: &mut St, rng: &mut NumbaRng, fx: &mut Fx, hc: &mut i64, uidc: &mut i64, hm: &[[i64; 3]],
+                      nh: usize, dt: f64, keep: &std::collections::HashSet<i64>) -> EfOut {
     let k = C::new(e);
     let n = s.n;
     let (ww, hh, dd) = (e.w(), e.h(), e.d());
@@ -1159,6 +1167,9 @@ pub fn hadron_ef(e: &Env, s: &mut St, rng: &mut NumbaRng, fx: &mut Fx, hc: &mut 
             }
             let (m0, m1, m2) = (hm[h][0], hm[h][1], hm[h][2]);
             let (m0u, m1u) = (m0 as usize, m1 as usize);
+            if m2 < 0 && keep.contains(&s.uid[m0u]) {
+                continue;
+            }
             let (l_, ex);
             if m2 < 0 {
                 ex = m0u;

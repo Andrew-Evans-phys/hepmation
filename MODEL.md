@@ -852,12 +852,48 @@ weakExp = 1 restores the true ratios.
   (weight e_q²) with the parent's whole 4-momentum; gluon channels become a closed loop
   (section 9.3). ηc and ηb go to gg at their real widths (6.5 and 20 fm/c) or γγ.
   A c c̄ or b b̄ above its D D̄ (B B̄) threshold decays strongly by phase space instead.
+  Excited quarkonia and other named excited mesons are meson levels (section 13.5).
 - **Excited hadrons.** A hadron more than 30 MeV above its PDG mass is a stretched string.
   While it can still break (excitation above σ·rBreak = 1.26 GeV) it waits to break.
   Below that, if its whole rest energy opens strong channels its ground state lacks, it
   decays by them, logged as the excited state it is (e.g. "π⁰* (640 MeV) → π⁰ π⁰").
 
-### 13.5 Executing a decay
+### 13.5 Meson levels
+
+Species are keyed by flavor and spin only, so an excited meson (ψ(2S), χ_cJ, h_c, Υ(2S),
+χ_bJ, ω, η′, f₂, ...) is a **level**: a real q q̄ of the sim stretched to the level's PDG
+mass (the separation is solved by bisection until the meson's rest energy equals it) and
+carried as a tag on the pair. The tag, not the mass, identifies the level, because the
+sim's invariant mass of a stretched c c̄ swings by about ±150 MeV over each oscillation.
+String breaking skips tagged mesons. An untagged c c̄ or b b̄ below the open-flavor
+threshold is given the nearest level once its mass is within 60 MeV of the first excited
+one. The table (`weak/levels.rs`, one row per level) holds n, L, S, J^PC, the PDG mass,
+width and branching fractions; adding a level is one row.
+
+A level decays at its PDG width (lifetimes capped at `ONIUM_LIFE` = 8 fm/c) through
+mechanisms, not scripted final states:
+- **Leptons**: ℓ⁺ℓ⁻ for the 1⁻⁻ states.
+- **Radiative (E1/M1) and hadronic transitions** (ψ(2S) → γχ_cJ, χ_cJ → γJ/ψ, h_c → γη_c,
+  ψ(2S) → J/ψ ππ, J/ψ η, Υ(nS) → Υ ππ, χ_b → γΥ, ...): the heavy pair stays, is
+  restretched to the daughter level's mass and passes the tag on, so cascades such as
+  ψ(2S) → γχ_c1 → γγJ/ψ happen step by step in the sim. The photons and light hadrons
+  share the energy by flat phase space.
+- **Annihilation**: C = + states (χ_c0, χ_c2, η_c(2S), χ_b0, χ_b2, ...) → gg; C = − (h_c,
+  ψ(2S), Υ(nS)) → ggg or γgg; 1⁺⁺ (χ_c1, χ_b1) → q q̄ g; γ* → q q̄. Gluons become closed
+  loops (section 9.3), q q̄ g a string.
+- **Light levels**: ω(782) → π⁺π⁻π⁰ 89%, π⁰γ 8%, ππ; η′(958) → ηπ⁺π⁻ 43%, ηπ⁰π⁰ 22%,
+  ρ⁰γ 30%, γγ.
+- **Strong decays** (f₂(1270), f₂′(1525), f₀(1710), ψ(3770), Υ(4S)): a vacuum pair splits
+  the level into every allowed pair of lightest hadrons, weighted by (p*/227 MeV)^(2ℓ+1)
+  with ℓ the level's decay wave; an even-J level may decay into two identical spin-0
+  mesons (f₂ → π⁰π⁰).
+
+Decay kinematics use the level's nominal mass, and `set_motion` keeps energy exact. The
+check `cargo run --release -p hepmation-engine --example levels -- ALL 40` makes each level
+at rest and tallies first decays: ω 3π 90%, η′ ηππ 78%, f₂ ππ 100%, f₂′ K K̄ 78% and ηη 22%,
+ψ(2S) J/ψ ππ about 50% and γχ_cJ about 20%, Υ(2S) Υ ππ 30%.
+
+### 13.6 Executing a decay
 
 Every 4 steps each hadron decays with probability rate × dt/γ (time dilation). The
 decaying quark changes flavor in place; products get 2- or 3-body phase-space momenta in
@@ -866,7 +902,7 @@ excitation, internal motion), and are boosted by its velocity. The products' rel
 motion is then rescaled (section 4.3) so that their energy as the sim counts it (rest
 energy, motion, forces with neighbors) matches; a decay that cannot be paid waits.
 
-### 13.6 Neutral meson mixing
+### 13.7 Neutral meson mixing
 
 - **Kaons with CP violation.** Each K⁰/K̄⁰ carries amplitudes (c_S, c_L) in the mass basis
   K_S,L = (p K⁰ ± q K̄⁰)/N, p = 1 + ε, q = 1 − ε, ε = 2.228 × 10⁻³ e^(i 43.5°), each
@@ -881,7 +917,7 @@ energy, motion, forces with neighbors) matches; a decay that cannot be paid wait
   26.8) against the compressed lifetime, so χ = x²/2(1 + x²) = 0.19 and 0.50. No CP
   violation in B decays.
 
-### 13.7 Nuclear β decay and captures
+### 13.8 Nuclear β decay and captures
 
 Nucleons linked closer than 4.5 fm form a nucleus (A, Z). A β decay's energy includes
 the change of nuclear binding:
@@ -941,7 +977,8 @@ with PDG constants (M_Z = 91.1876, M_W = 80.377, M_H = 125.25 GeV, sin²θ_W = 0
   threshold factor β(3 − β²)/2; u, d, s open above 1.1 GeV. α runs from 1/137 to 1/128.9 at
   the Z (log interpolation). Γ_Z = 2.48 GeV from the partial widths (measured 2.4955).
   e⁺e⁻ → e⁺e⁻ has only its s-channel part (no Bhabha).
-- **Resonances** ρ, ω, φ, J/ψ, ψ(2S), ψ(3770), Υ(1S–4S): Breit–Wigner
+- **Resonances** ρ, ω, φ, J/ψ, ψ(2S), ψ(3770), Υ(1S–4S) (the 1⁻⁻ states the beams can
+  make; every other level is made at rest, below): Breit–Wigner
   12π/s · M²Γ_eeΓ/((s − M²)² + M²Γ²). The narrow ones are spread over the beam energy
   spread (3 × 10⁻⁴ √s) with their true area 6π²Γ_ee/M².
 - **W⁺W⁻ and ZZ** from LEP 2 measurements (161–207 GeV) and standard-model predictions
@@ -952,6 +989,14 @@ with PDG constants (M_Z = 91.1876, M_W = 80.377, M_H = 125.25 GeV, sin²θ_W = 0
   spectrum G(x) = βx^(β−1)(1 + 3β/4) − β(1 − x/2), β = (2α/π)(2 ln(E/m_e) − 1), times σ(s′).
   This lowers the Z peak and gives the radiative return to the Z. The photon flies along
   the beam.
+
+**Resonance picker.** The Collider tab lists every resonance in the code: the
+electroweak peaks (Z, H via μ⁺μ⁻, WW, ZH, t t̄), every meson level of section 13.5 and
+every hadron species, grouped by family (light, strange, charmonium, bottomonium, ...)
+and sorted by mass, with J^PC, the spectroscopic term n^(2S+1)L_J, the width and the main
+decays. Search accepts Greek or Latin names ("chi_c1", "ups", "η′"). A selection can be
+reached as an e⁺e⁻ (or μ⁺μ⁻) peak at its mass, or made at rest in the box (`Make at
+rest`, with `Repeat` making a new one whenever the box is empty).
 
 ### 15.2 W, Z, H and the top
 
@@ -977,11 +1022,11 @@ each top to its b, so b and b̄ form one string.
   already there is paid from that motion, or the piece starts up to 1.6 fm along its line
   of flight.
 - J/ψ and Υ are bound c c̄ / b b̄ mesons of the sim at the vertex, decayed by section 13.
-  ψ(2S), Υ(2S, 3S) decay at the vertex with PDG fractions (J/ψ ππ, Υ ππ as sim hadrons;
-  ggg and γgg as loops; χ γ folded into ggg). ψ(3770) and Υ(4S) are c c̄ / b b̄ mesons
+  ψ(2S), Υ(2S, 3S) and ω are meson levels (section 13.5) at the vertex, decaying in the
+  sim. ψ(3770) and Υ(4S) are c c̄ / b b̄ mesons
   with the resonance mass, decayed at once by the strong-decay engine into D D̄ or B B̄ by
   phase space; flips are held off for 32 fm/c while the slow pair separates.
-- ρ → u ū/d d̄ and φ → s s̄ strings have aligned spins; ω → 3π uses phase space.
+- ρ → u ū/d d̄ and φ → s s̄ strings have aligned spins.
 
 **The sim fragments every string**, at every energy (`W_FRAG` = 2 TeV, above any beam).
 In tests, Z events, e⁺e⁻ at 250 GeV and pp up to 1 TeV make no Lund-fragmented hadrons;
@@ -1116,7 +1161,7 @@ number picks the mirror channel), atoms around antinuclei, β decay and captures
 mirror test runs seventeen scenarios built normally and with every particle conjugated,
 from the same seed: the two runs move the same, count the same events at the same times
 and have exactly opposite ledgers. The only C- and CP-violating physics is ε in neutral
-kaon mixing (section 13.6).
+kaon mixing (section 13.7).
 
 ---
 
@@ -1185,7 +1230,9 @@ Roughly in order of how much they matter for what the sim shows.
 **The hadron layer**
 - **Classical quarks.** Point particles with definite position and momentum; zero-point
   and Pauli terms are potentials standing in for wavefunctions. Spin is a label along one
-  axis; there is no orbital angular momentum, so no P-wave hadrons (χ_cJ, h_c, f₂, ...).
+  axis; there is no orbital angular momentum. P-wave and radially excited mesons (χ_cJ,
+  h_c, f₂, ψ(2S), ...) are meson levels: stretched q q̄ with a tag carrying J^PC, their
+  internal motion not that of a real L = 1 or n = 2 state (section 13.5).
 - **Constituent mass 330 MeV for every flavor** in the internal dynamics. Hadron masses
   are input, not output. Heavy hadrons have light-hadron sizes, so the heavy hyperfine
   splittings come out low: φ−η 270 MeV (472), D_s*−D_s 85 (144), J/ψ−ηc 27 (113), Υ−ηb 3
@@ -1207,6 +1254,9 @@ Roughly in order of how much they matter for what the sim shows.
   made. PDFs have a fixed scale and cross sections are LO × K.
 - **e⁺e⁻**: Born-level electroweak; no Bhabha; WW and ZZ from tables; bosons on their pole
   mass, decaying isotropically (no spin correlations); ISR recoil along the beam left out.
+- **Meson-level decays**: transitions share energy by flat phase space (no ππ mass
+  spectrum or multipole angular distributions); χ_c1 → q q̄ g is a straight string;
+  f₂ → π⁺π⁻ : π⁰π⁰ comes out about 1 : 1 instead of 2 : 1 (no isospin weights).
 - **Gluon loops** from J/ψ and Υ give fewer hadrons than data (Υ → ggg 3–5 against about
   10) and can gain about 1% energy in their first steps (outside forces on single quarks
   of fast pieces under hadron inertia; also seen without kinks).
@@ -1294,7 +1344,8 @@ a visual pace only). Slider names are in `code`; other names are engine constant
 | `gammaE` | electron radiation drag | 0.3 | display | §12 |
 | `weakN` | free neutron 800 fm/c | 0.0005 | display | §13 |
 | `weakExp` | lifetime compression 0.12 | 0.12 | display | §13 |
-| `ONIUM_LIFE` | J/ψ, Υ 8 fm/c | | display | §13 |
+| `ONIUM_LIFE` | J/ψ, Υ and meson levels, longest lifetime 8 fm/c | | display | §13 |
+| level capture window | untagged c c̄, b b̄ within 60 MeV of the first excited level | 60 MeV | guess | §13 |
 | `cpViol` | ε_K on | 1 | PDG | §13 |
 | `W_FRAG` | sim fragments strings up to 2 TeV | 2000 GeV | design | §15 |
 | `R_X` | pp exchange reach 1 fm (≈ 31 mb) | 10 | fitted (σ_inel) | §15 |
@@ -1366,6 +1417,7 @@ the Python reference engine; `tools/parity` checks this.
 | Photons, leptons, atoms, nuclei finding | `hepmation-physics/src/em/{photons,leptons,atoms,nuclei}.rs` |
 | Decay channels and widths | `hepmation-physics/src/weak/tables.rs` |
 | Decay scheduling and execution | `hepmation-physics/src/weak/{runtime,exec}.rs` |
+| Meson levels (excited quarkonia, ω, η′, f₂, ...) | `hepmation-physics/src/weak/levels.rs` |
 | Neutral K and B mixing | `hepmation-physics/src/weak/mixing.rs` |
 | Muon, tau decays; bound muons | `hepmation-physics/src/weak/{lepdec,bound}.rs` |
 | Nuclear decays | `hepmation-physics/src/weak/nuclear.rs` |
@@ -1375,6 +1427,8 @@ the Python reference engine; `tools/parity` checks this.
 | pp hard scattering | `hepmation-physics/src/collider/hard.rs` |
 | pp soft, custom beams, VMD | `hepmation-physics/src/collider/beams.rs` |
 | Collider state, placement, bosons, detector | `hepmation-physics/src/collider/col.rs` |
+| Making levels and hadrons at rest | `hepmation-physics/src/collider/reso.rs` |
+| Resonance picker | `hepmation-app/src/res_picker.rs` |
 
 ---
 

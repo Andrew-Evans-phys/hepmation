@@ -574,8 +574,10 @@ impl Collider {
             ok = self.string(c, FL_S, em, true, true);
             text = "φ".into();
         } else if lab == "ω" {
-            ok = self.pions3(c, em);
-            text = "ω → π⁺π⁻π⁰".into();
+            let k = crate::weak::levels::by_name("ω(782)").unwrap();
+            let ip = self.ip(c);
+            ok = self.make_level(c, k, ip);
+            text = "ω (bound u ū or d d̄, decays in the sim)".into();
         }
         if !ok {
             return;
@@ -638,6 +640,17 @@ impl Collider {
             }
             return (true, format!("{lab} (bound {}, decays in the sim)", if lab == "J/ψ" { "c c̄" } else { "b b̄" }));
         }
+        if defer && matches!(lab, "ψ(2S)" | "Υ(2S)" | "Υ(3S)") {
+            // a real c c̄ (b b̄) of the sim at the level's mass; its transitions
+            // and annihilation are the decay engine's (weak::levels)
+            let k = crate::weak::levels::by_name(lab).unwrap();
+            let ip = self.ip(c);
+            if !self.make_level(c, k, ip) {
+                return (false, lab.into());
+            }
+            let qq = if lab.starts_with('ψ') { "c c̄" } else { "b b̄" };
+            return (true, format!("{lab} (bound {qq}, decays in the sim)"));
+        }
         let modes = xsec::res_decay(lab).unwrap();
         let mode = super::pick_rest(&mut c.np, modes);
         self.res_make(c, lab, mode, em)
@@ -690,7 +703,7 @@ impl Collider {
 
     /// psi(3770), Upsilon(4S) above open-flavor threshold: a c c-bar (b b-bar)
     /// string the decay engine breaks at once by phase space.
-    fn res_strong(&mut self, c: &mut Ctx, lab: &'static str, _names: &[&str], em: f64) -> (bool, String) {
+    pub(crate) fn res_strong(&mut self, c: &mut Ctx, lab: &'static str, _names: &[&str], em: f64) -> (bool, String) {
         let f = if lab == "ψ(3770)" { FL_C } else { FL_B };
         if !self.string(c, f, em, true, false) {
             return (false, lab.into());
@@ -2327,6 +2340,13 @@ pub fn hadron_name(c: &Ctx, ii: &[usize]) -> String {
     }
     let sp = crate::collider::col::species();
     if ii.len() == 2 {
+        // a meson level made as one (weak::levels) goes by its own name
+        if let Some(d) = c.dec.as_ref() {
+            let key = c.s.uid[ii[0]].min(c.s.uid[ii[1]]);
+            if let Some(&lv) = d.t.tags.get(&key) {
+                return crate::weak::levels::LEVELS[lv].name.to_string();
+            }
+        }
         return sp.mesons[k as usize].name.clone();
     }
     let nm = &sp.baryons[k as usize].name;
