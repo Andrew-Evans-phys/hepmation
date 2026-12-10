@@ -96,6 +96,9 @@ struct DecayRt {
     d: hepmation_physics::weak::tables::DecayTables,
     thr: std::collections::HashMap<(i64, i64), f64>,
     jobs: Vec<hepmation_physics::weak::runtime::Job>,
+    kst: std::collections::HashMap<(i64, i64), [hepmation_physics::weak::mixing::Cx; 2]>,
+    bst: std::collections::HashMap<(i64, i64), (i64, f64)>,
+    cfg: hepmation_physics::weak::mixing::MixCfg,
 }
 
 fn builtin() -> &'static (Species, Lookup) {
@@ -643,7 +646,13 @@ impl Physics {
             (*k, d.rate[k], chs, hepmation_physics::weak::tables::weights(&d.chan[k], &d.rates, d.gamma_n))
         }).collect();
         let gn = d.gamma_n;
-        self.decay = Some(DecayRt { t, d, thr: Default::default(), jobs: Vec::new() });
+        let (kst, bst, cfg) = match self.decay.take() {
+            Some(o) => (o.kst, o.bst, o.cfg),
+            None => (Default::default(), Default::default(),
+                     hepmation_physics::weak::mixing::MixCfg { k0: -1, k0b: -1, b_partner: Default::default(),
+                                                               x_b: Default::default(), cpv: true }),
+        };
+        self.decay = Some(DecayRt { t, d, thr: Default::default(), jobs: Vec::new(), kst, bst, cfg });
         Ok((gn, out))
     }
 
@@ -669,6 +678,36 @@ impl Physics {
         Ok(rt.jobs.len())
     }
 
+    /// Decays.kaon_step (mode "k": cpv, k0, k0b) or b_step (mode "b": pairs
+    /// (made, partner, x)) up to their jobs, which decay_run then runs.
+    /// Returns (jobs, flavor flips).
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (mode, arrs, n, prm, dt, np_addr, cpv=true, k0=-1, k0b=-1, pairs=Vec::new()))]
+    fn decay_mix_plan<'py>(&mut self, mode: &str, arrs: &Bound<'py, PyDict>, n: usize, prm: PyReadonlyArray1<'py, f64>,
+                           dt: f64, np_addr: usize, cpv: bool, k0: i64, k0b: i64, pairs: Vec<(i64, i64, f64)>)
+                           -> PyResult<(usize, i64)> {
+        use hepmation_physics::weak::mixing::{b_plan, kaon_plan};
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        let rt = self.decay.as_mut().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call decay_tables first"))?;
+        state!(arrs, n, st);
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        // SAFETY: a live rnd_state_t buffer the caller keeps
+        let mut np = unsafe { NumbaRng::from_addr(np_addr) };
+        let (jobs, osc) = if mode == "k" {
+            rt.cfg.cpv = cpv;
+            rt.cfg.k0 = k0;
+            rt.cfg.k0b = k0b;
+            kaon_plan(&env, &mut st, &rt.d, &mut rt.kst, &rt.cfg, &mut np, dt)
+        } else {
+            rt.cfg.b_partner = pairs.iter().map(|p| (p.0, p.1)).collect();
+            rt.cfg.x_b = pairs.iter().map(|p| (p.0, p.2)).collect();
+            b_plan(&env, &mut st, &rt.d, &mut rt.bst, &rt.cfg, &mut np, dt)
+        };
+        rt.jobs = jobs;
+        Ok((rt.jobs.len(), osc))
+    }
+
     /// Run job k of decay_plan. Returns (status, n, done, gluon): status 0
     /// nothing happened, 1 decayed (done = (kind, text, cx, cy, ec), ec the
     /// (uid, lepton kind) of a captured bound lepton or None), 2 a gluon
@@ -679,7 +718,7 @@ impl Physics {
                       prm: PyReadonlyArray1<'py, f64>, uidc: &Bound<'py, PyArray1<i64>>, hc: &Bound<'py, PyArray1<i64>>,
                       bonded: Vec<i64>, max_n: usize, np_addr: usize, rng_addr: usize)
                       -> PyResult<(i64, usize, Option<(String, String, f64, f64, Option<(i64, i64)>)>,
-                                   Option<(Vec<usize>, Vec<(i64, i64)>, ChanTuple, f64, f64, Vec<usize>)>)> {
+                                   Option<(Vec<usize>, Vec<(i64, i64)>, ChanTuple, f64, f64, Vec<usize>)>, [i64; 2])> {
         use hepmation_physics::weak::exec::World;
         use hepmation_physics::weak::runtime::{run_job, JobOut};
         let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
@@ -703,9 +742,11 @@ impl Physics {
         let mut nb = unsafe { NumbaRng::from_addr(rng_addr) };
         let bset: std::collections::HashSet<i64> = bonded.into_iter().collect();
         let job = rt.jobs.get(k).ok_or_else(|| pyo3::exceptions::PyIndexError::new_err("no such decay job"))?;
-        let out = {
-            let mut wd = World { e: &env, s: &mut st, gl: &mut gls, lep: &mut lep, ph: &mut phs, uidc: &mut uv, hc: &mut hv };
-            run_job(&mut wd, &mut rt.t, &rt.d, &mut np, &mut nb, &bset, max_n, job)
+        let (out, osc) = {
+            let mut wd = World { e: &env, s: &mut st, gl: &mut gls, lep: &mut lep, ph: &mut phs, uidc: &mut uv, hc: &mut hv,
+                                 osc: [0, 0] };
+            let o = run_job(&mut wd, &mut rt.t, &rt.d, &rt.cfg, &mut np, &mut nb, &bset, max_n, job);
+            (o, wd.osc)
         };
         us[0] = uv;
         hs[0] = hv;
@@ -713,9 +754,9 @@ impl Physics {
         pn_s[0] = phs.n;
         ln_s[0] = lep.n;
         Ok(match out {
-            JobOut::Skip => (0, st.n, None, None),
-            JobOut::Done { kind, text, cx, cy, ec } => (1, st.n, Some((kind.name().to_string(), text, cx, cy, ec)), None),
-            JobOut::Gluon { idx, qs, ch, shift, extra, others } => (2, st.n, None, Some((idx, qs, chan_tuple(&ch), shift, extra, others))),
+            JobOut::Skip => (0, st.n, None, None, osc),
+            JobOut::Done { kind, text, cx, cy, ec } => (1, st.n, Some((kind.name().to_string(), text, cx, cy, ec)), None, osc),
+            JobOut::Gluon { idx, qs, ch, shift, extra, others } => (2, st.n, None, Some((idx, qs, chan_tuple(&ch), shift, extra, others)), osc),
         })
     }
 
@@ -754,7 +795,8 @@ impl Physics {
         let mut np = unsafe { NumbaRng::from_addr(np_addr) };
         let mut nb = unsafe { NumbaRng::from_addr(rng_addr) };
         let out = {
-            let mut wd = World { e: &env, s: &mut st, gl: &mut gls, lep: &mut lep, ph: &mut phs, uidc: &mut uv, hc: &mut hv };
+            let mut wd = World { e: &env, s: &mut st, gl: &mut gls, lep: &mut lep, ph: &mut phs, uidc: &mut uv, hc: &mut hv,
+                                 osc: [0, 0] };
             execute(&mut wd, &mut np, &mut nb, &idx, &qs, &chan, shift, extra, &others)
         };
         us[0] = uv;

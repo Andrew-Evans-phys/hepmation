@@ -7,6 +7,7 @@
 //! collider makes the gluon loop.
 
 use super::exec::{execute, World};
+use super::mixing::{b_flip, k_flavor, k_flip, Cx, MixCfg};
 use super::tables::{
     ckm2, gamma_sl, kappa_n, lowest, total_rate, weights, Channel, DecayTables, Kind, Tables, FL_B, FL_C, FL_D, FL_U,
     KEY_B, LEPTON_CONJ, LE_EM, LE_EP, LE_NU, ME_REAL, Q, SB_DM, SB_DPP, SB_N, SB_P,
@@ -285,6 +286,18 @@ fn nucleon_rates(e: &Env, s: &St, rt: &DecayTables, p: &Params, hm: &[[i64; 3]],
     NucRates { rate, shift, extra, comp, ec }
 }
 
+/// What kind of decay a job is.
+#[derive(Clone, Debug)]
+pub enum JobKind {
+    /// decay_hadrons
+    Hadron,
+    /// a neutral kaon (kaon_step): its flavor (+1 K0) and state at the draw,
+    /// and the K_S-like share of its rate
+    Kaon { own: i64, st: [Cx; 2], ps: f64 },
+    /// a neutral B (b_step) decaying as species `want`
+    B { want: i64 },
+}
+
 /// One drawn decay, by uid (indices shift as particles go).
 pub struct Job {
     pub uids: Vec<i64>,
@@ -294,6 +307,13 @@ pub struct Job {
     pub others: Vec<i64>,
     pub xch: Option<Vec<Channel>>,
     pub ef: f64,
+    pub kind: JobKind,
+}
+
+impl Job {
+    pub fn mixing(uids: Vec<i64>, key: i64, kind: JobKind) -> Self {
+        Job { uids, key, shift: 0.0, extra: 0.0, others: Vec::new(), xch: None, ef: 0.0, kind }
+    }
 }
 
 /// weak.canon_order
@@ -488,7 +508,8 @@ pub fn plan(e: &Env, s: &St, t: &mut Tables, rt: &DecayTables, thr_c: &mut HashM
                     }
                 }
             }
-            Job { uids: uids_of(h), key: hk[h], shift: shift[h], extra: extra[h], others, xch: exc_ch.remove(&h), ef: ecf[h] }
+            Job { uids: uids_of(h), key: hk[h], shift: shift[h], extra: extra[h], others, xch: exc_ch.remove(&h), ef: ecf[h],
+                  kind: JobKind::Hadron }
         })
         .collect()
 }
@@ -568,12 +589,32 @@ fn try_execute(wd: &mut World, rt: &DecayTables, np: &mut NumbaRng, nb: &mut Num
 
 /// The job loop of weak.Decays.decay_hadrons, one job.
 #[allow(clippy::too_many_arguments)]
-pub fn run_job(wd: &mut World, t: &mut Tables, rt: &DecayTables, np: &mut NumbaRng, nb: &mut NumbaRng,
+pub fn run_job(wd: &mut World, t: &mut Tables, rt: &DecayTables, cfg: &MixCfg, np: &mut NumbaRng, nb: &mut NumbaRng,
                bonded: &HashSet<i64>, max_n: usize, job: &Job) -> JobOut {
     let pos: HashMap<i64, usize> = (0..wd.s.n).map(|i| (wd.s.uid[i], i)).collect();
     let idx: Vec<usize> = job.uids.iter().filter_map(|u| pos.get(u).copied()).collect();
     if idx.len() != job.uids.len() {
         return JobOut::Skip;
+    }
+    match &job.kind {
+        JobKind::Hadron => {}
+        JobKind::Kaon { own, st, ps } => return run_kaon(wd, t, rt, cfg, np, nb, bonded, max_n, &idx, *own, st, *ps),
+        JobKind::B { want } => {
+            let (qi, ai) = (idx[0], idx[1]);
+            let sid = wd.e.lk.species_id([qi as i64, ai as i64, -1], wd.s.a, wd.s.fl, wd.s.sp) as i64;
+            if sid != *want {
+                b_flip(wd.s, qi, ai);
+                wd.osc[1] += 1;
+            }
+            let idx = canon_order(wd.s, &[qi, ai]);
+            let qs = quarks_of(wd.s, &idx);
+            let chs = rt.chan.get(want).cloned().unwrap_or_default();
+            return match try_execute(wd, rt, np, nb, bonded, max_n, &idx, &qs, &chs, None, 0.0, 0.0, &[]) {
+                Ok(Some((kind, text, cx, cy))) => JobOut::Done { kind, text, cx, cy, ec: None },
+                Ok(None) => JobOut::Skip,
+                Err(g) => g,
+            };
+        }
     }
     let idx = canon_order(wd.s, &idx);
     let qs = quarks_of(wd.s, &idx);
@@ -598,6 +639,93 @@ pub fn run_job(wd: &mut World, t: &mut Tables, rt: &DecayTables, np: &mut NumbaR
         };
     }
     match try_execute(wd, rt, np, nb, bonded, max_n, &idx, &qs, &chs, None, job.shift, job.extra, &oth) {
+        Ok(Some((kind, text, cx, cy))) => JobOut::Done { kind, text, cx, cy, ec: None },
+        Ok(None) => JobOut::Skip,
+        Err(g) => g,
+    }
+}
+
+/// Decays.k_channel: the K0 (or K0bar) channel named by tag.
+fn k_channel(t: &Tables, rt: &DecayTables, cfg: &MixCfg, sid: i64, tag: &str) -> Option<Channel> {
+    use super::tables::{FL_S, LE_MUM, LE_MUP};
+    if tag == "000" || tag == "+-0" {
+        let (u, d) = (FL_U, FL_D);
+        let c = if tag == "000" {
+            Channel { kind: Kind::Weak, heir: Some(vec![u, u]), hadrons: vec![vec![(u, 0), (u, 1)], vec![(u, 0), (u, 1)]],
+                      leptons: vec![], photons: 0, gamma: 1.0, text: "K⁰ → π⁰ π⁰ π⁰".into(), fixed: None,
+                      string: false, gluons: None }
+        } else {
+            Channel { kind: Kind::Weak, heir: Some(vec![d, u]), hadrons: vec![vec![(u, 0), (d, 1)], vec![(u, 0), (u, 1)]],
+                      leptons: vec![], photons: 0, gamma: 1.0, text: "K⁰ → π⁻ π⁺ π⁰".into(), fixed: None,
+                      string: false, gluons: None }
+        };
+        return Some(if sid == cfg.k0 { c } else { t.conj_channel(&c, cfg.k0b) });
+    }
+    for c in rt.chan.get(&sid).map(|v| v.as_slice()).unwrap_or(&[]) {
+        let hs = c.heir.as_ref().is_some_and(|h| !h.contains(&FL_S));
+        if !hs {
+            continue;
+        }
+        if tag == "e" || tag == "μ" {
+            let lk = if tag == "e" { (LE_EM, LE_EP) } else { (LE_MUM, LE_MUP) };
+            if c.leptons.iter().any(|&l| l == lk.0 || l == lk.1) {
+                return Some(c.clone());
+            }
+        } else if c.leptons.is_empty() && !c.hadrons.is_empty() && (tag == "00") == c.text.ends_with("π⁰ π⁰") {
+            return Some(c.clone());
+        }
+    }
+    None
+}
+
+/// The job loop of Decays.kaon_step, one kaon.
+#[allow(clippy::too_many_arguments)]
+fn run_kaon(wd: &mut World, t: &mut Tables, rt: &DecayTables, cfg: &MixCfg, np: &mut NumbaRng, nb: &mut NumbaRng,
+            bonded: &HashSet<i64>, max_n: usize, idx: &[usize], own0: i64, st: &[Cx; 2], ps: f64) -> JobOut {
+    const KS_BR: [(&str, f64); 2] = [("+-", 0.6920), ("00", 0.3069)];
+    const KL_BR: [(&str, f64); 4] = [("000", 0.1952), ("+-0", 0.1254), ("e", 0.4055), ("μ", 0.2704)];
+    const KL_CPV: [(&str, f64); 2] = [("+-", 0.001967), ("00", 0.000864)];
+    let (qi, ai) = (idx[0], idx[1]);
+    let mut own = own0;
+    let (tag, txt);
+    if np.random() < ps {
+        tag = if np.random() < KS_BR[0].1 / (KS_BR[0].1 + KS_BR[1].1) { KS_BR[0].0 } else { KS_BR[1].0 };
+        txt = " (K_S)";
+    } else {
+        let mut opts: Vec<(&str, f64)> = KL_BR.to_vec();
+        if cfg.cpv {
+            opts.extend(KL_CPV);
+        }
+        let w: Vec<f64> = opts.iter().map(|o| o.1).collect();
+        let v = np.random() * np_sum(&w);
+        let mut acc = 0.0;
+        let mut k = opts.len() - 1;
+        for (j, x) in w.iter().enumerate() {
+            acc += x;
+            if acc >= v {
+                k = j;
+                break;
+            }
+        }
+        tag = opts[k].0;
+        txt = if tag == "+-" || tag == "00" { " (K_L, CP violating)" } else { " (K_L)" };
+    }
+    let u = np.random();
+    if tag == "e" || tag == "μ" {
+        let (fa, fb) = k_flavor(st, cfg.cpv);
+        if u >= (if own > 0 { fa } else { fb }) {
+            k_flip(wd.s, qi, ai);
+            wd.osc[0] += 1;
+            own = -own;
+        }
+    }
+    let sid = if own > 0 { cfg.k0 } else { cfg.k0b };
+    let Some(c) = k_channel(t, rt, cfg, sid, tag) else { return JobOut::Skip };
+    let ch = Channel { kind: c.kind, heir: c.heir, hadrons: c.hadrons, leptons: c.leptons, photons: c.photons,
+                       gamma: c.gamma, text: c.text + txt, fixed: None, string: false, gluons: None };
+    let ii = [qi, ai];
+    let qs = quarks_of(wd.s, &ii);
+    match try_execute(wd, rt, np, nb, bonded, max_n, &ii, &qs, &[], Some(&ch), 0.0, 0.0, &[]) {
         Ok(Some((kind, text, cx, cy))) => JobOut::Done { kind, text, cx, cy, ec: None },
         Ok(None) => JobOut::Skip,
         Err(g) => g,

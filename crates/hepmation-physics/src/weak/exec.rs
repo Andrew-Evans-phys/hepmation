@@ -103,6 +103,8 @@ pub struct World<'a, 'b> {
     pub ph: &'a mut Ph<'b>,
     pub uidc: &'a mut i64,
     pub hc: &'a mut i64,
+    /// K and B flavor flips (k_osc, b_osc) made here
+    pub osc: [i64; 2],
 }
 
 impl World<'_, '_> {
