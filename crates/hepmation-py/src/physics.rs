@@ -25,6 +25,8 @@ fn get<'py, T: FromPyObjectOwned<'py>>(d: &Bound<'py, PyDict>, k: &str) -> PyRes
     d.get_item(k)?.ok_or_else(|| PyKeyError::new_err(k.to_string()))?.extract::<T>().map_err(Into::into)
 }
 
+type ChanTuple = (String, Option<Vec<i64>>, Vec<Vec<(i64, i64)>>, Vec<i64>, i64, f64, String, Option<f64>, bool, Option<String>);
+
 fn f1<'py>(d: &Bound<'py, PyDict>, k: &str) -> PyResult<Bound<'py, PyArray1<f64>>> {
     Ok(d.get_item(k)?.ok_or_else(|| PyKeyError::new_err(k.to_string()))?.cast_into::<PyArray1<f64>>()?)
 }
@@ -596,6 +598,29 @@ impl Physics {
         let be_out = at.be.iter().map(|b| vec![b.uid as f64, b.n as f64, b.l as f64, b.ang, b.x, b.y, b.z, b.kd as f64]).collect();
         let ap_out = at.ap.iter().map(|p| vec![p.x, p.y, p.ux, p.uy, p.ev, p.age, p.src as f64, p.z, p.uz]).collect();
         Ok((be_out, ap_out, [at.lines, at.absorbed, at.ionized, at.escaped, at.ee_ann]))
+    }
+
+    /// weak.Decays.build in Rust: (gamma_n, {key: (rate, [channel tuples])}),
+    /// a channel as (kind, heir, hadrons, leptons, photons, gamma, text,
+    /// fixed, string, gluons). rates: piRate emRate weakN weakExp.
+    #[allow(clippy::type_complexity)]
+    fn decay_tables(&mut self, rates: &Bound<'_, PyDict>) -> PyResult<(f64, Vec<(i64, f64, Vec<ChanTuple>, Vec<f64>)>)> {
+        use hepmation_physics::weak::tables::{build, Rates, Tables};
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        let r = Rates { pi_rate: get(rates, "piRate")?, em_rate: get(rates, "emRate")?, weak_n: get(rates, "weakN")?,
+                        weak_exp: get(rates, "weakExp")? };
+        let sp = Species::builtin();
+        let mut t = Tables::new(&sp, &self.lookup, fixed.table("QF3"), fixed.table("MQ_HF"));
+        let d = build(&mut t, r);
+        let mut keys: Vec<i64> = d.chan.keys().copied().collect();
+        keys.sort();
+        let out = keys.iter().map(|k| {
+            let chs = d.chan[k].iter().map(|c| (c.kind.name().to_string(), c.heir.clone(), c.hadrons.clone(),
+                                                c.leptons.clone(), c.photons, c.gamma, c.text.clone(), c.fixed,
+                                                c.string, c.gluons.map(|g| g.to_string()))).collect();
+            (*k, d.rate[k], chs, hepmation_physics::weak::tables::weights(&d.chan[k], &d.rates, d.gamma_n))
+        }).collect();
+        Ok((d.gamma_n, out))
     }
 
     /// Species index of the hadron made of slots m (m[2] < 0: a meson), for checks.

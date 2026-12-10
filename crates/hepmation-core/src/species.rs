@@ -192,6 +192,11 @@ impl Lookup {
         Lookup { nfl, bar_id, mes_id, bar_m, mes_m }
     }
 
+    /// Baryon species by flavor code (sum of 4^flavor) and spin type (-1 if none).
+    pub fn baryon_code(&self, code: usize, t: usize) -> i32 {
+        self.bar_id[code][t]
+    }
+
     /// Meson species of quark flavor q, antiquark flavor qb, spins aligned or not.
     pub fn meson(&self, q: i64, qb: i64, aligned: bool) -> i32 {
         self.mes_id[((q as usize) * self.nfl + qb as usize) * 2 + aligned as usize]

@@ -77,6 +77,27 @@ pub fn modz(z: f64, depth: f64) -> f64 {
     }
 }
 
+/// CPython's built-in `sum()` of Python floats (3.12+: Neumaier's compensated
+/// summation), so sums of Python floats match the Python engine exactly.
+/// (A sum over numpy scalars is plain left-to-right addition instead.)
+pub fn py_sum<I: IntoIterator<Item = f64>>(it: I) -> f64 {
+    let mut f = 0.0f64;
+    let mut c = 0.0f64;
+    for x in it {
+        let t = f + x;
+        if f.abs() >= x.abs() {
+            c += (f - t) + x;
+        } else {
+            c += (x - t) + f;
+        }
+        f = t;
+    }
+    if c != 0.0 && c.is_finite() {
+        f += c;
+    }
+    f
+}
+
 /// numpy's sum of a contiguous float64 array (its pairwise summation: eight
 /// running sums per block of at most 128, larger arrays split in halves at a
 /// multiple of 8), so sums match `arr.sum()` to the last bit.

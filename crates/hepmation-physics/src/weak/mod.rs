@@ -1,0 +1,4 @@
+//! Weak, electromagnetic and strong decays of hadrons and leptons (phase 5:
+//! the Python engine's weak.py).
+
+pub mod tables;
