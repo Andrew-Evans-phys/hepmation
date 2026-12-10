@@ -1,3 +1,4 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! HEPmation: the desktop app (egui + wgpu) on the native engine.
 
 mod app;

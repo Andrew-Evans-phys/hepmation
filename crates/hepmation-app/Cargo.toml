@@ -4,6 +4,20 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+description = "HEPmation: animated visual aids of QCD and particle-physics processes"
+repository.workspace = true
+authors.workspace = true
+homepage.workspace = true
+
+[package.metadata.wix]
+upgrade-guid = "1B1737E4-39A4-4419-BFA7-9F77674B67B9"
+path-guid = "F9856549-3D85-47A2-A9B4-66583E814E27"
+license = false
+eula = false
+
+[[bin]]
+name = "hepmation"
+path = "src/main.rs"
 
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }

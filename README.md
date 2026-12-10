@@ -96,6 +96,17 @@ pip install target/wheels/hepmation-*.whl
 
 CI builds wheels for Windows, macOS and Linux on every push.
 
+## Releases
+
+`dist` (cargo-dist, config in `dist-workspace.toml`) builds the app for
+Windows (.msi and .zip), macOS (Apple silicon and Intel) and Linux, with
+install scripts, when a version tag is pushed:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0     # .github/workflows/release.yml makes a GitHub Release
+dist build --artifacts=local                # the same archive locally, for this machine
+```
+
 ## Rendering scenes
 
 Scene scripts (subclasses of `hepmation.director.Scene`, in the spirit of
