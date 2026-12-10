@@ -6,3 +6,4 @@ pub mod exec;
 pub mod runtime;
 pub mod mixing;
 pub mod lepdec;
+pub mod nuclear;

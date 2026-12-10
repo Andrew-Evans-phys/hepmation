@@ -305,7 +305,7 @@ impl World<'_, '_> {
         true
     }
 
-    fn add_photon(&mut self, x: f64, y: f64, px: f64, py: f64, z: f64, pz: f64) -> bool {
+    pub fn add_photon(&mut self, x: f64, y: f64, px: f64, py: f64, z: f64, pz: f64) -> bool {
         let m = self.ph.n as usize;
         if m >= self.ph.x.len() {
             return false;

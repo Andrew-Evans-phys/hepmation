@@ -78,7 +78,7 @@ const FL_S: i64 = 2;
 const FL_C: i64 = 3;
 
 /// Constants of the nuclear force and the pion processes.
-struct C {
+pub(crate) struct C {
     w_ms: f64,
     lam_sig: f64,
     lam_ome: f64,
@@ -127,7 +127,7 @@ struct C {
 }
 
 impl C {
-    fn new(e: &Env) -> C {
+    pub(crate) fn new(e: &Env) -> C {
         let g = |k: &str| e.k.all.get(k);
         C {
             w_ms: g("W_MS"),
@@ -199,7 +199,7 @@ pub fn yuk_fold_w(w: f64, r: f64, lam: f64) -> (f64, f64) {
 }
 
 /// kernels.sig_ome: (V_sigma, dV_sigma/dr, V_omega, dV_omega/dr).
-fn sig_ome(k: &C, r: f64) -> (f64, f64, f64, f64) {
+pub(crate) fn sig_ome(k: &C, r: f64) -> (f64, f64, f64, f64) {
     let rr = r.max(k.r_soc);
     let (ys, dys) = yuk_fold(k, rr, k.lam_sig);
     let (yw, dyw) = yuk_fold(k, rr, k.lam_ome);
@@ -215,7 +215,7 @@ fn sig_ome(k: &C, r: f64) -> (f64, f64, f64, f64) {
 }
 
 /// kernels.bb_couplings: (pion, sigma = omega, two-pion) factors.
-fn bb_couplings(e: &Env, k: &C, sa: i64, sb: i64, spins_parallel: bool) -> (f64, f64, f64) {
+pub(crate) fn bb_couplings(e: &Env, k: &C, sa: i64, sb: i64, spins_parallel: bool) -> (f64, f64, f64) {
     let gp = e.k.table("BAR_GP");
     let nl = e.k.table("BAR_NL");
     let lm = e.k.table("BAR_LAM");

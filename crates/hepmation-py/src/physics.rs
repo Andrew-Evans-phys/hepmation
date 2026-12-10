@@ -749,6 +749,52 @@ impl Physics {
         Ok((st.n, logs))
     }
 
+    /// NuclearDecays.step in Rust: N N-bar annihilation, nucleon and alpha
+    /// emission, gammas. p: piRate m1Rate weakExp rPi gPi bath. Returns (marks,
+    /// counts): marks (kind, text, x, y, flash kind); counts [alpha, nuc_np,
+    /// nuc_gam, nuc_bath, nnbar_ann].
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn nuclear_step<'py>(&mut self, arrs: &Bound<'py, PyDict>, ev: &Bound<'py, PyDict>, n: usize,
+                         prm: PyReadonlyArray1<'py, f64>, uidc: &Bound<'py, PyArray1<i64>>, hc: &Bound<'py, PyArray1<i64>>,
+                         p: &Bound<'py, PyDict>, dt: f64, np_addr: usize, rng_addr: usize)
+                         -> PyResult<(Vec<(String, String, f64, f64, i64)>, [i64; 5])> {
+        use hepmation_physics::weak::exec::World;
+        use hepmation_physics::weak::nuclear::{nuclear_step, NucParams};
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        let rt = self.decay.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call decay_tables first"))?;
+        let pp = NucParams { pi_rate: get(p, "piRate")?, m1_rate: get(p, "m1Rate")?, weak_exp: get(p, "weakExp")?,
+                             r_pi: get(p, "rPi")?, g_pi: get(p, "gPi")?, bath: get(p, "bath")? };
+        state!(arrs, n, st);
+        ph_state!(ev, phs, pn_s);
+        lep_state!(ev, lep, ln_s);
+        let (ga, gb, gt, gca, gcb, gn) = (i1(ev, "gl_a")?, i1(ev, "gl_b")?, f1(ev, "gl_t")?, i1(ev, "gl_ca")?, i1(ev, "gl_cb")?, i1(ev, "gl_n")?);
+        let (mut ga, mut gb, mut gt, mut gca, mut gcb, mut gn) = (ga.readwrite(), gb.readwrite(), gt.readwrite(), gca.readwrite(), gcb.readwrite(), gn.readwrite());
+        let gns = gn.as_slice_mut()?;
+        let mut gls = Gl { a: ga.as_slice_mut()?, b: gb.as_slice_mut()?, t: gt.as_slice_mut()?, ca: gca.as_slice_mut()?, cb: gcb.as_slice_mut()?, n: gns[0] };
+        let mut uw = uidc.readwrite();
+        let us = uw.as_slice_mut()?;
+        let mut hw = hc.readwrite();
+        let hs = hw.as_slice_mut()?;
+        let (mut uv, mut hv) = (us[0], hs[0]);
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        // SAFETY: both addresses are live rnd_state_t buffers the caller keeps
+        let mut np = unsafe { NumbaRng::from_addr(np_addr) };
+        let mut nb = unsafe { NumbaRng::from_addr(rng_addr) };
+        let out = {
+            let mut wd = World { e: &env, s: &mut st, gl: &mut gls, lep: &mut lep, ph: &mut phs, uidc: &mut uv, hc: &mut hv,
+                                 osc: [0, 0] };
+            nuclear_step(&mut wd, &rt.t, &pp, &mut np, &mut nb, dt)
+        };
+        us[0] = uv;
+        hs[0] = hv;
+        gns[0] = gls.n;
+        pn_s[0] = phs.n;
+        ln_s[0] = lep.n;
+        let marks = out.marks.into_iter().map(|(k, t, x, y, f)| (k.to_string(), t, x, y, f)).collect();
+        Ok((marks, [out.alpha, out.nuc_np, out.nuc_gam, out.nuc_bath, out.nnbar_ann]))
+    }
+
     /// Run job k of decay_plan. Returns (status, n, done, gluon): status 0
     /// nothing happened, 1 decayed (done = (kind, text, cx, cy, ec), ec the
     /// (uid, lepton kind) of a captured bound lepton or None), 2 a gluon
