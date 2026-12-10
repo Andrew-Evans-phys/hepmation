@@ -121,6 +121,18 @@ python -m hepmation.render scenes/examples.py -qh              # every scene, 10
 Scripts written for the old director (`from color_charge.director import
 Scene`) run unchanged.
 
+### Studio
+
+The app's **Studio** tab is a scene editor: write a script, press
+Ctrl+Enter to render the scene the cursor is in, scrub the preview on the
+timeline (titles, camera moves, parameter ramps and actions, each linked to
+its script line), and export MP4 or GIF at 480p15, 720p30 or 1080p60.
+Scenes run in Python, so Studio needs a Python with the `hepmation` wheel
+installed (`pip install hepmation-*.whl`). It uses `python` on Windows and
+`python3` elsewhere; set `$HEPMATION_PYTHON` or `"python"` in settings.json
+to pick another one. Videos go to `media/<script>/` next to the script
+unless `"media_dir"` is set.
+
 ## License
 
 Apache-2.0. See LICENSE.

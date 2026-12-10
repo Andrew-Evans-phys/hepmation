@@ -4,6 +4,7 @@
 mod app;
 mod plots;
 mod settings;
+mod studio;
 
 pub static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 

@@ -72,6 +72,9 @@ pub struct HepApp {
     pan: Option<(egui::Pos2, (f64, f64))>,
     stage_size: (u32, u32),
     last_fps: (Instant, u64, f64),
+    studio: crate::studio::Studio,
+    page_studio: bool,
+    was_running: bool,
 }
 
 impl HepApp {
@@ -94,7 +97,12 @@ impl HepApp {
         let gpu = cc.wgpu_render_state.as_ref().map(|rs| Gpu::new(rs.device.clone(), rs.queue.clone()));
         let preset = if data().presets.iter().any(|p| p.0 == preset) { preset } else { "soup" };
         let (e, cool) = Engine::load(preset, 1.0, None);
+        let mut studio = crate::studio::Studio::new(st.python_cmd(), &st.last_file);
+        studio.media_dir = st.media_dir.clone();
         let mut app = HepApp {
+            studio,
+            page_studio: false,
+            was_running: true,
             e,
             preset: preset.to_string(),
             scale: st.scale.clamp(0.25, 16.0),
@@ -422,6 +430,8 @@ impl HepApp {
         ui.horizontal(|ui| {
             ui.label(RichText::new("HEPmation").size(22.0).strong().color(Color32::WHITE));
             ui.add_space(16.0);
+            self.page_switch(ui);
+            ui.separator();
             if ui.button(if self.running { "Pause" } else { "Play" }).clicked() {
                 self.running = !self.running;
             }
@@ -451,6 +461,23 @@ impl HepApp {
                     .on_hover_text("Each frame runs at most 35 ms of physics so the window stays responsive; lower Steps per frame to run at the set time speed.");
             }
         });
+    }
+
+    /// Live / Studio tabs. Studio pauses the live sim and starts a Python
+    /// worker in the background so the first Run is quick.
+    fn page_switch(&mut self, ui: &mut egui::Ui) {
+        let live = ui.selectable_label(!self.page_studio, RichText::new("Live").size(16.0));
+        let studio = ui.selectable_label(self.page_studio, RichText::new("Studio").size(16.0));
+        if studio.clicked() && !self.page_studio {
+            self.page_studio = true;
+            self.was_running = self.running;
+            self.running = false;
+            self.studio.warm();
+        }
+        if live.clicked() && self.page_studio {
+            self.page_studio = false;
+            self.running = self.was_running;
+        }
     }
 
     fn side(&mut self, ui: &mut egui::Ui) {
@@ -791,11 +818,32 @@ impl eframe::App for HepApp {
         if el > 0.5 {
             self.last_fps = (now, self.frame, (self.frame - self.last_fps.1) as f64 / el);
         }
+        if self.page_studio {
+            egui::Panel::top("top").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("HEPmation").size(22.0).strong().color(Color32::WHITE));
+                    ui.add_space(16.0);
+                    self.page_switch(ui);
+                });
+            });
+            egui::CentralPanel::default().show(ui, |ui| self.studio.ui(ui));
+            let f = self.studio.file().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+            if f != self.settings.last_file {
+                self.settings.last_file = f;
+                self.settings.save();
+            }
+            ctx.request_repaint();
+            return;
+        }
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
         self.settings_ui(&ctx);
         egui::Panel::right("side").exact_size(PANEL_W).show(ui, |ui| self.side(ui));
         egui::Panel::bottom("plots").exact_size(PLOTS_H).show(ui, |ui| self.plots.ui(ui));
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.stage_ui(ui, frame));
         ctx.request_repaint();
+    }
+
+    fn on_exit(&mut self) {
+        self.studio.shutdown();
     }
 }

@@ -24,6 +24,10 @@ pub struct Settings {
     /// Studio folders
     pub scenes_dir: String,
     pub media_dir: String,
+    /// Python that runs scene scripts (needs the hepmation wheel)
+    pub python: String,
+    /// last script open in Studio
+    pub last_file: String,
 }
 
 impl Default for Settings {
@@ -37,6 +41,8 @@ impl Default for Settings {
             presets: BTreeMap::new(),
             scenes_dir: String::new(),
             media_dir: String::new(),
+            python: String::new(),
+            last_file: String::new(),
         }
     }
 }
@@ -71,5 +77,20 @@ impl Settings {
                 let _ = std::fs::rename(&tmp, &p);
             }
         }
+    }
+}
+
+impl Settings {
+    /// Python for Studio: HEPMATION_PYTHON, then the setting, then the default.
+    pub fn python_cmd(&self) -> String {
+        if let Ok(p) = std::env::var("HEPMATION_PYTHON") {
+            if !p.is_empty() {
+                return p;
+            }
+        }
+        if !self.python.is_empty() {
+            return self.python.clone();
+        }
+        if cfg!(windows) { "python".into() } else { "python3".into() }
     }
 }
