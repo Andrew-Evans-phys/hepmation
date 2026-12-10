@@ -7,8 +7,9 @@ use eframe::egui::{self, Color32, Key, PointerButton, RichText, Sense, Vec2};
 use hepmation_engine::consts::data;
 use hepmation_engine::Engine;
 use hepmation_render::gpu::{Blend, Gpu, Layer};
+use crate::settings::Settings;
 use hepmation_render::hud::Hud;
-use hepmation_render::scene::{Scene, View};
+use hepmation_render::scene::{Scene, Show, View};
 use hepmation_render::wgpu;
 use std::time::Instant;
 
@@ -65,13 +66,16 @@ pub struct HepApp {
     press: Option<(egui::Pos2, (f64, f64))>,
     kick: Option<(usize, f64, f64)>,
     behind: bool,
+    settings: Settings,
+    settings_open: bool,
+    preset_name: String,
     pan: Option<(egui::Pos2, (f64, f64))>,
     stage_size: (u32, u32),
     last_fps: (Instant, u64, f64),
 }
 
 impl HepApp {
-    pub fn new(cc: &eframe::CreationContext, preset: &str) -> Self {
+    pub fn new(cc: &eframe::CreationContext, preset: &str, st: Settings) -> Self {
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = Color32::from_rgb(16, 18, 27);
         visuals.window_fill = Color32::from_rgb(16, 18, 27);
@@ -88,15 +92,16 @@ impl HepApp {
         }
         cc.egui_ctx.set_fonts(fonts);
         let gpu = cc.wgpu_render_state.as_ref().map(|rs| Gpu::new(rs.device.clone(), rs.queue.clone()));
+        let preset = if data().presets.iter().any(|p| p.0 == preset) { preset } else { "soup" };
         let (e, cool) = Engine::load(preset, 1.0, None);
         let mut app = HepApp {
             e,
             preset: preset.to_string(),
-            scale: 1.0,
+            scale: st.scale.clamp(0.25, 16.0),
             cool,
             running: true,
-            substeps: 6,
-            timescale: 0.3,
+            substeps: st.substeps.clamp(1, 60),
+            timescale: st.speed.clamp(0.02, 1.0),
             view: View::new(1100, 700),
             box_mult: 1.0,
             gpu,
@@ -115,7 +120,16 @@ impl HepApp {
             pan: None,
             stage_size: (1100, 700),
             last_fps: (Instant::now(), 0, 0.0),
+            settings: st,
+            settings_open: false,
+            preset_name: String::new(),
         };
+        let layers = app.settings.layers.clone();
+        for (key, _, b) in toggles(&mut app.view.show, &mut app.hud) {
+            if let Some(v) = layers.get(key) {
+                *b = *v;
+            }
+        }
         app.load(preset);
         app
     }
@@ -317,6 +331,93 @@ impl HepApp {
         }
     }
 
+    /// The Settings window (qt/settings.py SettingsDialog, the parts the
+    /// native app has so far).
+    fn settings_ui(&mut self, ctx: &egui::Context) {
+        let mut open = self.settings_open;
+        let mut changed = false;
+        egui::Window::new("Settings").default_pos([320.0, 60.0]).open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
+            let st = &mut self.settings;
+            egui::Grid::new("set_sim").num_columns(2).show(ui, |ui| {
+                ui.label("Start scene");
+                egui::ComboBox::from_id_salt("start")
+                    .selected_text(data().presets.iter().find(|p| p.0 == st.start).map_or(st.start.as_str(), |p| p.1.as_str()))
+                    .show_ui(ui, |ui| {
+                        for (name, desc) in &data().presets {
+                            changed |= ui.selectable_value(&mut st.start, name.clone(), desc).changed();
+                        }
+                    });
+                ui.end_row();
+                ui.label("Time speed at start");
+                changed |= ui.add(egui::Slider::new(&mut st.speed, 0.02..=1.0).fixed_decimals(2)).changed();
+                ui.end_row();
+                ui.label("Steps per frame");
+                changed |= ui.add(egui::Slider::new(&mut st.substeps, 1..=60)).changed();
+                ui.end_row();
+                ui.label("Particle scale").on_hover_text("Every scene's particle count (and box area) times this; applies on the next scene load.");
+                changed |= ui.add(egui::Slider::new(&mut st.scale, 0.25..=16.0).logarithmic(true)).changed();
+                ui.end_row();
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Save display toggles as default").clicked() {
+                    st.layers = toggles(&mut self.view.show, &mut self.hud).into_iter().map(|(k, _, b)| (k.to_string(), *b)).collect();
+                    changed = true;
+                }
+                if ui.button("Forget them").clicked() {
+                    st.layers.clear();
+                    changed = true;
+                }
+            });
+            ui.separator();
+            ui.label(RichText::new("Physics presets").strong());
+            ui.horizontal(|ui| {
+                ui.text_edit_singleline(&mut self.preset_name);
+                let name = self.preset_name.trim().to_string();
+                if ui.add_enabled(!name.is_empty(), egui::Button::new("Save current physics")).clicked() {
+                    let p = &self.e.w.p;
+                    let vals = phys_keys().into_iter().filter_map(|k| p.0.get(&k).map(|v| (k, *v))).collect();
+                    st.presets.insert(name, vals);
+                    changed = true;
+                }
+            });
+            let mut apply = None;
+            let mut del = None;
+            for name in st.presets.keys() {
+                ui.horizontal(|ui| {
+                    ui.label(name);
+                    if ui.small_button("Apply").clicked() {
+                        apply = Some(name.clone());
+                    }
+                    if ui.small_button("Delete").clicked() {
+                        del = Some(name.clone());
+                    }
+                });
+            }
+            if let Some(n) = apply {
+                for (k, v) in &st.presets[&n] {
+                    self.e.w.p.set(k, *v);
+                }
+            }
+            if let Some(n) = del {
+                st.presets.remove(&n);
+                changed = true;
+            }
+            ui.separator();
+            ui.label(RichText::new(match crate::settings::path() {
+                Some(p) => format!("Saved in {}", p.display()),
+                None => "No config folder: settings are not saved".into(),
+            }).small().color(Color32::from_rgb(154, 157, 179)));
+        });
+        self.settings_open = open;
+        if changed {
+            if self.scale != self.settings.scale {
+                self.scale = self.settings.scale;
+            }
+            self.settings.save();
+        }
+    }
+
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("HEPmation").size(22.0).strong().color(Color32::WHITE));
@@ -327,6 +428,9 @@ impl HepApp {
             if ui.button("Step").clicked() {
                 self.running = false;
                 self.tick(1);
+            }
+            if ui.button("Settings").clicked() {
+                self.settings_open = !self.settings_open;
             }
             if ui.button("Reset").clicked() {
                 let p = self.preset.clone();
@@ -364,19 +468,9 @@ impl HepApp {
                 }
             });
             egui::CollapsingHeader::new("Display").default_open(false).show(ui, |ui| {
-                let sh = &mut self.view.show;
-                let hd = &mut self.hud;
                 egui::Grid::new("show").num_columns(3).show(ui, |ui| {
-                    let items: [(&str, &mut bool); 20] = [
-                        ("Tubes", &mut sh.tubes), ("Gluons", &mut sh.gluons), ("Halos", &mut sh.halos),
-                        ("Grid", &mut sh.grid), ("Sea", &mut sh.sea), ("Bosons", &mut sh.bosons),
-                        ("Quarks", &mut sh.quarks), ("Photons", &mut sh.photons), ("e μ τ", &mut sh.leptons),
-                        ("Neutrinos", &mut sh.neutrinos), ("Virtual γ", &mut sh.virtual_), ("Pions", &mut sh.pions),
-                        ("Atoms", &mut sh.atoms), ("Flashes", &mut sh.flashes), ("Glow", &mut sh.bloom),
-                        ("Letters", &mut sh.letters), ("Loops", &mut sh.loops), ("HUD", &mut sh.hud),
-                        ("Ledger", &mut hd.ledger), ("Decay list", &mut hd.decays),
-                    ];
-                    for (i, (label, b)) in items.into_iter().enumerate() {
+                    let items = toggles(&mut self.view.show, &mut self.hud);
+                    for (i, (_, label, b)) in items.into_iter().enumerate() {
                         ui.checkbox(b, label);
                         if i % 3 == 2 {
                             ui.end_row();
@@ -611,6 +705,26 @@ impl HepApp {
 }
 
 const KICK_GAIN: f64 = 0.04;
+
+/// The display toggles: (settings key, label, value).
+fn toggles<'a>(sh: &'a mut Show, hd: &'a mut Hud) -> [(&'static str, &'static str, &'a mut bool); 20] {
+    [
+        ("tubes", "Tubes", &mut sh.tubes), ("gluons", "Gluons", &mut sh.gluons), ("halos", "Halos", &mut sh.halos),
+        ("grid", "Grid", &mut sh.grid), ("sea", "Sea", &mut sh.sea), ("bosons", "Bosons", &mut sh.bosons),
+        ("quarks", "Quarks", &mut sh.quarks), ("photons", "Photons", &mut sh.photons), ("leptons", "e μ τ", &mut sh.leptons),
+        ("neutrinos", "Neutrinos", &mut sh.neutrinos), ("virtual", "Virtual γ", &mut sh.virtual_),
+        ("pions", "Pions", &mut sh.pions), ("atoms", "Atoms", &mut sh.atoms), ("flashes", "Flashes", &mut sh.flashes),
+        ("bloom", "Glow", &mut sh.bloom), ("letters", "Letters", &mut sh.letters), ("loops", "Loops", &mut sh.loops),
+        ("hud", "HUD", &mut sh.hud), ("ledger", "Ledger", &mut hd.ledger), ("decays", "Decay list", &mut hd.decays),
+    ]
+}
+
+/// The parameters a physics preset holds: every slider but the box depth and
+/// the per-shot energies, plus the rule switches (qt/settings.py PHYS_KEYS).
+fn phys_keys() -> Vec<String> {
+    data().sliders.iter().map(|s| s.0.clone()).filter(|k| !["D", "launchE", "colE"].contains(&k.as_str()))
+        .chain(["flavor", "strings", "thermo"].into_iter().map(String::from)).collect()
+}
 /// seconds of physics per frame before the sim slows down instead of the UI
 const PHYS_BUDGET: f64 = 0.035;
 
@@ -678,6 +792,7 @@ impl eframe::App for HepApp {
             self.last_fps = (now, self.frame, (self.frame - self.last_fps.1) as f64 / el);
         }
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
+        self.settings_ui(&ctx);
         egui::Panel::right("side").exact_size(PANEL_W).show(ui, |ui| self.side(ui));
         egui::Panel::bottom("plots").exact_size(PLOTS_H).show(ui, |ui| self.plots.ui(ui));
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.stage_ui(ui, frame));

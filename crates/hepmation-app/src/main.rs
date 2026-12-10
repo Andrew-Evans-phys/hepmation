@@ -2,6 +2,7 @@
 
 mod app;
 mod plots;
+mod settings;
 
 pub static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
@@ -15,6 +16,7 @@ fn main() -> eframe::Result<()> {
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
-    let preset = std::env::args().nth(1).unwrap_or_else(|| "soup".to_string());
-    eframe::run_native("HEPmation", opts, Box::new(move |cc| Ok(Box::new(app::HepApp::new(cc, &preset)))))
+    let st = settings::Settings::load();
+    let preset = std::env::args().nth(1).unwrap_or_else(|| st.start.clone());
+    eframe::run_native("HEPmation", opts, Box::new(move |cc| Ok(Box::new(app::HepApp::new(cc, &preset, st)))))
 }
