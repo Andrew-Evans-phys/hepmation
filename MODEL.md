@@ -9,7 +9,7 @@ The scripts that make them are in `docs/model/src/`.
 
 **Contents**
 
-1. [The model in one page](#1-the-model-in-one-page)
+1. [The model](#1-the-model-in-one-page)
 2. [Units, the box and the time step](#2-units-the-box-and-the-time-step)
 3. [Degrees of freedom](#3-degrees-of-freedom)
 4. [Relativistic motion and hadron inertia](#4-relativistic-motion-and-hadron-inertia)
@@ -35,7 +35,7 @@ The scripts that make them are in `docs/model/src/`.
 
 ---
 
-## 1. The model in one page
+## 1. The model
 
 HEPmation is a **classical, relativistic molecular-dynamics simulation of constituent
 quarks**, with stochastic processes layered on top for everything that is intrinsically
@@ -110,8 +110,9 @@ debris has room. Gas scenes (soup, mix, nucleons, plasma, atoms, positronium) ke
 base box, because their density is the point. The screen shows the box projected along
 its depth.
 
-**The time step.** The integrator step is dt = 0.5 × `Time speed` in sim time units; at
-the default speed 0.3 that is dt = 0.15 = 0.06 fm/c. Every stochastic rate in this
+**The time step.** The integrator step is dt = 0.15 × `Speed` in sim time units; at
+the default speed 1 that is dt = 0.15 = 0.06 fm/c (Speed runs from 0.01 to 3.3; the app
+takes one step per frame unless Settings › Advanced says more). Every stochastic rate in this
 document is per sim time unit and is applied as a probability rate × dt, so changing the
 speed changes only how fast the picture moves, not the physics. Some slower processes
 run on a coarser schedule (Appendix B).
