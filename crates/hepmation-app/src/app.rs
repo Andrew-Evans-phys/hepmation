@@ -4,10 +4,11 @@
 
 use crate::plots::Plots;
 use eframe::egui::{self, Color32, Key, PointerButton, RichText, Sense, Vec2};
-use hepmation_engine::consts::{data, k};
+use hepmation_engine::consts::data;
 use hepmation_engine::Engine;
 use hepmation_render::gpu::{Blend, Gpu, Layer};
-use hepmation_render::scene::{Scene, Text, View};
+use hepmation_render::hud::Hud;
+use hepmation_render::scene::{Scene, View};
 use hepmation_render::wgpu;
 use std::time::Instant;
 
@@ -54,6 +55,7 @@ pub struct HepApp {
     gpu: Option<Gpu>,
     tg: Option<Targets>,
     scene: Scene,
+    hud: Hud,
     plots: Plots,
     frame: u64,
     step_ms: f64,
@@ -98,6 +100,7 @@ impl HepApp {
             gpu,
             tg: None,
             scene: Scene::default(),
+            hud: Hud::default(),
             plots: Plots::new(),
             frame: 0,
             step_ms: 0.0,
@@ -210,8 +213,8 @@ impl HepApp {
         if self.e.w.class_n != self.e.w.n as i64 {
             self.e.classify();
         }
-        let mut texts = self.scene.draw(gpu, &mut tg.stage, &mut tg.add, &self.e, &self.view);
-        texts.extend(hud(&self.e, self.view.w));
+        let texts = self.scene.draw(gpu, &mut tg.stage, &mut tg.add, &self.e, &self.view);
+        self.hud.draw(&mut self.scene, gpu, &mut tg.stage, &self.e, self.view.w, self.view.h);
         self.scene.draw_texts(gpu, &mut tg.stage, &texts);
         tg.stage.flush(gpu);
         let (w, h) = tg.size;
@@ -336,14 +339,16 @@ impl HepApp {
             });
             egui::CollapsingHeader::new("Display").default_open(false).show(ui, |ui| {
                 let sh = &mut self.view.show;
+                let hd = &mut self.hud;
                 egui::Grid::new("show").num_columns(3).show(ui, |ui| {
-                    let items: [(&str, &mut bool); 18] = [
+                    let items: [(&str, &mut bool); 20] = [
                         ("Tubes", &mut sh.tubes), ("Gluons", &mut sh.gluons), ("Halos", &mut sh.halos),
                         ("Grid", &mut sh.grid), ("Sea", &mut sh.sea), ("Bosons", &mut sh.bosons),
                         ("Quarks", &mut sh.quarks), ("Photons", &mut sh.photons), ("e μ τ", &mut sh.leptons),
                         ("Neutrinos", &mut sh.neutrinos), ("Virtual γ", &mut sh.virtual_), ("Pions", &mut sh.pions),
                         ("Atoms", &mut sh.atoms), ("Flashes", &mut sh.flashes), ("Glow", &mut sh.bloom),
                         ("Letters", &mut sh.letters), ("Loops", &mut sh.loops), ("HUD", &mut sh.hud),
+                        ("Ledger", &mut hd.ledger), ("Decay list", &mut hd.decays),
                     ];
                     for (i, (label, b)) in items.into_iter().enumerate() {
                         ui.checkbox(b, label);
@@ -568,23 +573,6 @@ fn rescale_height(e: &mut Engine, new_h: f64) {
 }
 
 /// The text over the stage that the old app drew itself: the decay log.
-fn hud(e: &Engine, _w: u32) -> Vec<Text> {
-    let mut out = Vec::new();
-    let (x, mut y) = (10.0, 8.0);
-    for (_, kind, text) in e.log.iter().rev() {
-        let (lab, col) = match kind.as_str() {
-            "weak" => ("weak", [200.0, 160.0, 255.0]),
-            "strong" => ("strong", [255.0, 170.0, 80.0]),
-            "em" => ("EM", [255.0, 243.0, 160.0]),
-            _ => (kind.as_str(), [154.0, 157.0, 179.0]),
-        };
-        out.push(Text { x, y, text: format!("{lab:6} {text}"), col, size: 13.0, center: false });
-        y += 17.0;
-    }
-    let _ = k("FL_U");
-    out
-}
-
 impl eframe::App for HepApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();

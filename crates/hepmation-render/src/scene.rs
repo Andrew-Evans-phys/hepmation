@@ -176,7 +176,7 @@ impl Ctx<'_> {
 }
 
 impl Scene {
-    fn text_img(&mut self, t: &str, size: f64, col: Rgb) -> Image {
+    pub(crate) fn text_img(&mut self, t: &str, size: f64, col: Rgb) -> Image {
         let ck = ((col[0] as i64) << 16) | ((col[1] as i64) << 8) | col[2] as i64;
         let key = (t.to_string(), (size * 10.0) as u32, ck);
         if let Some(i) = self.texts.get(&key) {

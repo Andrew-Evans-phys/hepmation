@@ -269,6 +269,15 @@ impl Engine {
         });
     }
 
+    /// Sim.ledger(): name -> (in the box, carried out).
+    fn ledger<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let d = PyDict::new(py);
+        for (k, v) in self.e.ledger() {
+            d.set_item(k, v)?;
+        }
+        Ok(d)
+    }
+
     /// The state as a dict (arrays copied; names as Sim's).
     fn export<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let d = PyDict::new(py);

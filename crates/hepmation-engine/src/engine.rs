@@ -1397,3 +1397,44 @@ impl Engine {
             .collect();
     }
 }
+
+/// One conserved number of Sim.ledger: (in the box, carried out of it).
+pub type LedgerEntry = (f64, f64);
+
+impl Engine {
+    /// Sim.ledger: Q, B, L_e, L_mu, L_tau, S, C, B' as (in the box, carried
+    /// out), in that order.
+    pub fn ledger(&self) -> [(&'static str, LedgerEntry); 8] {
+        let w = &self.w;
+        let n = w.n;
+        let mut fl: Vec<i64> = w.q.fl[..n].to_vec();
+        let mut sgn: Vec<i64> = w.q.a[..n].iter().map(|&a| if a == 1 { -1 } else { 1 }).collect();
+        let (ffl, fsg) = self.col.forming_quarks();
+        fl.extend(ffl);
+        sgn.extend(fsg);
+        let qf3 = table("QF3");
+        let mut q3: i64 = fl.iter().zip(&sgn).map(|(&f, &s)| qf3[f as usize] as i64 * s).sum::<i64>() + self.col.boson_q3();
+        let lq = table("LEPTON_Q");
+        let (le, lmu, ltau) = (table("LEP_LE"), table("LEP_LMU"), table("LEP_LTAU"));
+        let m = w.lep.n as usize;
+        let kinds: Vec<usize> = w.lep.k[..m].iter().map(|&k| k as usize)
+            .chain(self.atoms.at.be.iter().map(|b| b.kd as usize)).collect();
+        let sum = |t: &[f64]| kinds.iter().map(|&k| t[k] as i64).sum::<i64>();
+        let esc = |t: &[f64]| w.esc.iter().enumerate().map(|(k, &c)| t[k] as i64 * c).sum::<i64>();
+        q3 += 3 * sum(lq);
+        let b3: i64 = sgn.iter().sum();
+        let [cq, cb, cs, cc, cbt] = w.carried;
+        let qout = cq as f64 / 3.0 + esc(lq) as f64;
+        let cnt = |f: f64| fl.iter().zip(&sgn).filter(|(&x, _)| x == f as i64).map(|(_, &s)| s).sum::<i64>();
+        [
+            ("Q", (q3 as f64 / 3.0, qout)),
+            ("B", (b3 as f64 / 3.0, cb as f64 / 3.0)),
+            ("L_e", (sum(le) as f64, esc(le) as f64)),
+            ("L_mu", (sum(lmu) as f64, esc(lmu) as f64)),
+            ("L_tau", (sum(ltau) as f64, esc(ltau) as f64)),
+            ("S", (-cnt(k("FL_S")) as f64, cs as f64)),
+            ("C", (cnt(k("FL_C")) as f64, cc as f64)),
+            ("Bt", (-cnt(k("FL_B")) as f64, cbt as f64)),
+        ]
+    }
+}

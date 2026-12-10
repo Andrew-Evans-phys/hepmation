@@ -4,6 +4,7 @@
 
 use crate::native::Engine;
 use hepmation_render::gpu::{Blend, Gpu, Layer};
+use hepmation_render::hud::Hud;
 use hepmation_render::scene::{Scene, View};
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
@@ -15,6 +16,7 @@ pub struct Renderer {
     stage: Layer,
     add: Layer,
     scene: Scene,
+    hud: Hud,
     view: View,
     fin: (wgpu::Texture, wgpu::TextureView),
 }
@@ -29,7 +31,7 @@ impl Renderer {
         let stage = Layer::new(&gpu, w, h, Blend::Alpha);
         let add = Layer::new(&gpu, w, h, Blend::Max);
         let fin = gpu.target(w, h, "final");
-        Ok(Renderer { gpu, stage, add, scene: Scene::default(), view: View::new(w, h), fin })
+        Ok(Renderer { gpu, stage, add, scene: Scene::default(), hud: Hud::default(), view: View::new(w, h), fin })
     }
 
     /// Set view fields: zoom, cam (x, y), kick, aim (x, y, gamma), mouse_w,
@@ -66,6 +68,8 @@ impl Renderer {
                         "letters" => sh.letters = b,
                         "loops" => sh.loops = b,
                         "hud" => sh.hud = b,
+                        "ledger" => self.hud.ledger = b,
+                        "decays" => self.hud.decays = b,
                         _ => return Err(pyo3::exceptions::PyKeyError::new_err(k)),
                     }
                 }
@@ -80,6 +84,7 @@ impl Renderer {
     fn draw<'py>(&mut self, py: Python<'py>, engine: &Engine, text: bool) -> (Bound<'py, PyBytes>, Bound<'py, PyBytes>) {
         let texts = self.scene.draw(&mut self.gpu, &mut self.stage, &mut self.add, &engine.e, &self.view);
         if text {
+            self.hud.draw(&mut self.scene, &mut self.gpu, &mut self.stage, &engine.e, self.view.w, self.view.h);
             self.scene.draw_texts(&mut self.gpu, &mut self.stage, &texts);
         }
         self.stage.flush(&self.gpu);
