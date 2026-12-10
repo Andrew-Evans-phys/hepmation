@@ -2,3 +2,4 @@
 //! the Python engine's weak.py).
 
 pub mod tables;
+pub mod exec;

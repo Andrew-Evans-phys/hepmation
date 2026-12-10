@@ -218,6 +218,35 @@ fn text_key(text: &str) -> String {
     format!("{} → {}", a, parts.join(" "))
 }
 
+/// weak.lowest: (species, baryon?, mass MeV, spins) of the lightest hadron.
+pub fn lowest(lk: &Lookup, qs: &[Q]) -> (i64, bool, f64, Vec<i64>) {
+    if qs.len() == 2 {
+        let qi = if qs[0].1 == 0 { 0 } else { 1 };
+        let sid = lk.meson(qs[qi].0, qs[1 - qi].0, false) as i64;
+        return (sid, false, lk.mes_m[sid as usize], vec![1, -1]);
+    }
+    let code: usize = qs.iter().map(|q| 1usize << (2 * q.0)).sum();
+    let mut best: Option<(i64, usize)> = None;
+    for t in 0..3 {
+        let sid = lk.baryon_code(code, t) as i64;
+        if sid >= 0 && (best.is_none() || lk.bar_m[sid as usize] < lk.bar_m[best.unwrap().0 as usize]) {
+            best = Some((sid, t));
+        }
+    }
+    let (sid, t) = best.unwrap();
+    let fs: Vec<i64> = qs.iter().map(|q| q.0).collect();
+    (sid, true, lk.bar_m[sid as usize], Tables::spins_for(&fs, t as u8))
+}
+
+/// weak.species
+pub fn species(lk: &Lookup, qs: &[Q], spins: &[i64]) -> i64 {
+    if qs.len() == 2 {
+        let qi = if qs[0].1 == 0 { 0 } else { 1 };
+        return lk.meson(qs[qi].0, qs[1 - qi].0, spins[0] == spins[1]) as i64;
+    }
+    lk.baryon([qs[0].0, qs[1].0, qs[2].0], [spins[0], spins[1], spins[2]]) as i64
+}
+
 /// weak.merge: channels with the same kind and products become one.
 pub fn merge(chs: Vec<Channel>) -> Vec<Channel> {
     let mut keys: Vec<(Kind, String)> = Vec::new();
@@ -392,31 +421,12 @@ impl<'a> Tables<'a> {
 
     /// weak.lowest: (species, baryon?, mass MeV, spins) of the lightest hadron.
     pub fn lowest(&self, qs: &[Q]) -> (i64, bool, f64, Vec<i64>) {
-        if qs.len() == 2 {
-            let qi = if qs[0].1 == 0 { 0 } else { 1 };
-            let sid = self.lk.meson(qs[qi].0, qs[1 - qi].0, false) as i64;
-            return (sid, false, self.mes_m(sid), vec![1, -1]);
-        }
-        let code: usize = qs.iter().map(|q| 1usize << (2 * q.0)).sum();
-        let mut best: Option<(i64, usize)> = None;
-        for t in 0..3 {
-            let sid = self.lk.baryon_code(code, t) as i64;
-            if sid >= 0 && (best.is_none() || self.bar_m(sid) < self.bar_m(best.unwrap().0)) {
-                best = Some((sid, t));
-            }
-        }
-        let (sid, t) = best.unwrap();
-        let fs: Vec<i64> = qs.iter().map(|q| q.0).collect();
-        (sid, true, self.bar_m(sid), Self::spins_for(&fs, t as u8))
+        lowest(self.lk, qs)
     }
 
     /// weak.species
     pub fn species(&self, qs: &[Q], spins: &[i64]) -> i64 {
-        if qs.len() == 2 {
-            let qi = if qs[0].1 == 0 { 0 } else { 1 };
-            return self.lk.meson(qs[qi].0, qs[1 - qi].0, spins[0] == spins[1]) as i64;
-        }
-        self.lk.baryon([qs[0].0, qs[1].0, qs[2].0], [spins[0], spins[1], spins[2]]) as i64
+        species(self.lk, qs, spins)
     }
 
     /// weak.name_of

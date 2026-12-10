@@ -623,6 +623,52 @@ impl Physics {
         Ok((d.gamma_n, out))
     }
 
+    /// weak.Decays.execute after the pick, in Rust: decay the hadron of
+    /// quarks idx (canon order) by channel ch = (heir, hadrons, leptons,
+    /// photons, string). uidc and hc are the Sim's counters; np_addr is
+    /// numpy's legacy state laid out as Numba's, rng_addr Numba's own.
+    /// Returns (ok, n, cx, cy).
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn decay_execute<'py>(&mut self, arrs: &Bound<'py, PyDict>, ev: &Bound<'py, PyDict>, n: usize,
+                          prm: PyReadonlyArray1<'py, f64>, uidc: &Bound<'py, PyArray1<i64>>, hc: &Bound<'py, PyArray1<i64>>,
+                          idx: Vec<usize>, qs: Vec<(i64, i64)>,
+                          ch: (Option<Vec<i64>>, Vec<Vec<(i64, i64)>>, Vec<i64>, i64, bool),
+                          shift: f64, extra: f64, others: Vec<usize>, np_addr: usize, rng_addr: usize)
+                          -> PyResult<(bool, usize, f64, f64)> {
+        use hepmation_physics::weak::exec::{execute, World};
+        use hepmation_physics::weak::tables::{Channel, Kind};
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        state!(arrs, n, st);
+        ph_state!(ev, phs, pn_s);
+        lep_state!(ev, lep, ln_s);
+        let (ga, gb, gt, gca, gcb, gn) = (i1(ev, "gl_a")?, i1(ev, "gl_b")?, f1(ev, "gl_t")?, i1(ev, "gl_ca")?, i1(ev, "gl_cb")?, i1(ev, "gl_n")?);
+        let (mut ga, mut gb, mut gt, mut gca, mut gcb, mut gn) = (ga.readwrite(), gb.readwrite(), gt.readwrite(), gca.readwrite(), gcb.readwrite(), gn.readwrite());
+        let gns = gn.as_slice_mut()?;
+        let mut gls = Gl { a: ga.as_slice_mut()?, b: gb.as_slice_mut()?, t: gt.as_slice_mut()?, ca: gca.as_slice_mut()?, cb: gcb.as_slice_mut()?, n: gns[0] };
+        let mut uw = uidc.readwrite();
+        let us = uw.as_slice_mut()?;
+        let mut hw = hc.readwrite();
+        let hs = hw.as_slice_mut()?;
+        let (mut uv, mut hv) = (us[0], hs[0]);
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        let chan = Channel { kind: Kind::Weak, heir: ch.0, hadrons: ch.1, leptons: ch.2, photons: ch.3, gamma: 0.0,
+                             text: String::new(), fixed: None, string: ch.4, gluons: None };
+        // SAFETY: both addresses are live rnd_state_t buffers the caller keeps
+        let mut np = unsafe { NumbaRng::from_addr(np_addr) };
+        let mut nb = unsafe { NumbaRng::from_addr(rng_addr) };
+        let out = {
+            let mut wd = World { e: &env, s: &mut st, gl: &mut gls, lep: &mut lep, ph: &mut phs, uidc: &mut uv, hc: &mut hv };
+            execute(&mut wd, &mut np, &mut nb, &idx, &qs, &chan, shift, extra, &others)
+        };
+        us[0] = uv;
+        hs[0] = hv;
+        gns[0] = gls.n;
+        pn_s[0] = phs.n;
+        ln_s[0] = lep.n;
+        Ok((out.ok, st.n, out.cx, out.cy))
+    }
+
     /// Species index of the hadron made of slots m (m[2] < 0: a meson), for checks.
     fn species_id(&self, m: [i64; 3], a: PyReadonlyArray1<'_, i64>, fl: PyReadonlyArray1<'_, i64>, sp: PyReadonlyArray1<'_, i64>) -> PyResult<i32> {
         Ok(self.lookup.species_id(m, a.as_slice()?, fl.as_slice()?, sp.as_slice()?))
