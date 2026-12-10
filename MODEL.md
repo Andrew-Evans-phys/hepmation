@@ -1126,9 +1126,26 @@ along the string from each jet parton to the remnant it is joined to.
 point up-left and down-right, the remnants go left and right along the beam, and the
 strings between them fill the angles in between.*
 
-There are **no multiparton interactions** and no initial-state radiation in soft
-events. That is why high-energy pp multiplicity falls behind data (section 18): at
-900 GeV the central plateau is too low. Soft events at 500 GeV (297 events,
+**Multiparton interactions** (`collider/mpi.rs`, `mpi`, on). After the first
+interaction (the soft color exchange, a jet pair or a W, Z, H, t t̄) the same two protons
+scatter again. The number of extra scatters is Poisson with mean
+σ_int(p⊥0)/σ_inel × O(b)/⟨O⟩, where σ_int is the 2 → 2 cross section above with the
+Sjöstrand–van Zijl damping dσ/dp⊥² × (p⊥²/(p⊥² + p⊥0²))², αs at p⊥² + p⊥0², integrated from
+p⊥ = 0; p⊥0 = 2.5 GeV (√s/900 GeV)^0.2 (tuned to UA5 dN/dη; these densities' steep small-x
+gluon needs a larger p⊥0 than Pythia's ≈ 1.5 GeV); and O(b) = exp(−b²/2r²) with
+r = 0.5 fm is the protons' overlap at impact parameter b, normalized over the collisions.
+Mean extra scatters: 0.7 at 53 GeV, 1.4 at 200 GeV, 2.1 at 546 GeV, 2.6 at 900 GeV. Each scatter's
+kinematics and x₁, x₂ are drawn from the full 2 → 2 sum, but both outgoing partons are
+made gluons (gg → gg dominates at these p⊥). Its momentum is taken from the two strings
+that carry the most momentum along each beam (the remnants), with E and p exact, and
+each gluon becomes a kink on the string it stretches least: the string T…A whose
+m²(T g) m²(g A)/m²(T A) is smallest is cut into T…g and g…A (Pythia's rule for
+multiparton-interaction gluons, which amounts to strong color reconnection). The
+event's energy, including the potentials between hadrons and along kink bonds, is
+restored afterwards (checked per event to about 1 GeV of 900, the rest neutrinos).
+
+There is no initial-state radiation in soft events and no diffraction. Soft events at
+500 GeV without multiparton interactions (297 events,
 `cargo run --release --example pp_shape -- 1 500 25 <seed>`): charged ⟨p⊥⟩ 0.53 GeV (data
 about 0.43), 2% of charged hadrons above 2 GeV and 0.1% above 5 GeV.
 
@@ -1244,7 +1261,7 @@ kaon mixing (section 13.7).
 | W → hadrons | 67.5% | 67.4% |
 | e⁺e⁻ charged tracks at 10, 30, 91 GeV (shower on) | 6.6, 10.5, 16.5 | about 8, 13, 21 |
 | Z: η, ω, η′, baryons + antibaryons per u ū event | 0.4, 0.6, 0.07, 1.2 | 1.0, 1.0, 0.15, about 2 |
-| pp charged multiplicity (UA5 NSD trigger) at 53, 200, 546, 900 GeV | 10.9, 21.4, 28.4, 30.9 | 11.6, 21.4, 29.4, 35.6 (UA5) |
+| pp charged multiplicity (UA5 NSD trigger) at 53, 200, 546, 900 GeV | 11.7, 21.4, 28.1, 31.1 | 11.6, 21.4, 29.4, 35.6 (UA5) |
 | pp charged ⟨p⊥⟩ at 500 GeV | 0.53 GeV | about 0.43 GeV (UA5, CDF) |
 | J/ψ → ggg charged multiplicity | 3.5 | 3.9 |
 | K_L semileptonic charge asymmetry | 3.23 × 10⁻³ | 3.32 × 10⁻³ |
@@ -1265,10 +1282,11 @@ published data: UA5 charged multiplicity and dN/dη at 53–900 GeV, CDF dN/dη 
 630 GeV, ALICE dN/dη at 900 GeV, UA1 p⊥ spectra and ⟨p⊥⟩ against N_ch, and the PDG Z
 multiplicity. Reference numbers (`data/validation/reference.json`) come from the
 Rivet reference files and the PDG. The report with χ² per observable and plots is
-`docs/validation/README.md`. Main findings now: pp multiplicity matches UA5 within 5%
-up to 546 GeV and is 13% low at 900 GeV, where the deficit sits at central η (no
-multiparton interactions); p⊥ spectra match to about 2 GeV; at 900 GeV, ⟨p⊥⟩ rises
-somewhat too steeply with N_ch. The Z gives 16.9 charged particles against 20.8. Events
+`docs/validation/README.md`. Main findings now: pp multiplicity matches UA5 at 53 and
+200 GeV and within 5% at 546 GeV; at 900 GeV the central plateau (|η| < 1.5, UA5 and
+ALICE) matches, but 1.5 < η < 3.5 is about 20% low, so ⟨N_ch⟩ is 31 against 35.6; p⊥
+spectra match to about 2 GeV; at 900 GeV, ⟨p⊥⟩ rises too steeply with N_ch (each extra
+scatter adds p⊥; real events need color reconnection to flatten this). The Z gives 16.9 charged particles against 20.8. Events
 are generated one at a time (the next fires when the box is empty) and photons reaching
 the walls are recorded, so energy closes per event. CI runs a short version (`--quick --check`) against
 `data/validation/baseline.json` to catch unintended physics changes.
@@ -1323,10 +1341,10 @@ Roughly in order of how much they matter for what the sim shows.
   sim's breaking matches Lund; the remaining shortfall is mostly in the shower (it stops
   at 0.5 GeV and merges pieces lighter than a meson) and in residual flips among slow
   hadrons. η, η′ and baryons come out at about half the LEP rates.
-- **pp lacks multiparton interactions and diffraction**: a soft event is a single color
-  exchange, and a hard QCD scatter (jets) is at most one per collision, so the central
-  plateau at 900 GeV is too low (30.9 charged against 35.6). Jets have no final-state
-  shower yet. Initial-state radiation in pp only sets the boson's p_T; its gluons are not
+- **pp lacks diffraction and initial-state radiation in soft events**; extra parton
+  scatters are all made gluons. At 900 GeV the intermediate region 1.5 < η < 3.5 is about
+  20% low (31 charged against 35.6) and ⟨p⊥⟩ rises too steeply with N_ch. Jets have no
+  final-state shower yet. Initial-state radiation in pp only sets the boson's p_T; its gluons are not
   made. PDFs have a fixed scale and cross sections are LO × K.
 - **e⁺e⁻**: Born-level electroweak; no Bhabha; WW and ZZ from tables; bosons on their pole
   mass, decaying isotropically (no spin correlations); ISR recoil along the beam left out.

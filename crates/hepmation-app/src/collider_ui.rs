@@ -193,6 +193,14 @@ fn jet_controls(ui: &mut egui::Ui, e: &mut Engine) {
     ).changed() {
         e.w.p.set("jets", if real { 1.0 } else { 0.0 });
     }
+    let mut mpi = e.w.p.get("mpi", 1.0) > 0.5;
+    if ui.checkbox(&mut mpi, "Multiparton interactions").on_hover_text(
+        "After the first interaction, the same two protons scatter again at a few GeV: the number is drawn \
+         from the damped 2 → 2 cross section and the protons' overlap, and each scatter's gluons become kinks \
+         on the strings they stretch least (about 2.6 extra at 900 GeV)",
+    ).changed() {
+        e.w.p.set("mpi", if mpi { 1.0 } else { 0.0 });
+    }
     let mut plane = e.w.p.get("jetPlane", 1.0) > 0.5;
     if ui.checkbox(&mut plane, "Turn jets into the screen plane").on_hover_text(
         "Collisions look the same from every angle about the beam, so the event is turned about the beam \

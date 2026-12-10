@@ -286,6 +286,9 @@ impl Hud {
                 if !hard.is_empty() {
                     t += &format!(", hard: {}", hard.join(", "));
                 }
+                if stat(s, "mpi") != 0 {
+                    t += &format!(", extra parton scatters (MPI) {}", stat(s, "mpi"));
+                }
                 lines.push((t, MUTE));
                 let pr = hard::processes(en);
                 let xs: Vec<String> = pr.iter().filter(|p| p.1 > 1e-6).map(|p| {

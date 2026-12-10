@@ -672,6 +672,7 @@ impl Engine {
             jet_pt: p.get("jetPt", 5.0),
             jets: p.get("jets", 1.0),
             jet_plane: p.get("jetPlane", 1.0),
+            mpi: p.get("mpi", 1.0),
             col_a: p.get("colA", 2.0),
             col_b: p.get("colB", 3.0),
             lumi: p.get("lumi", 0.0),

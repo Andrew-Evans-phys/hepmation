@@ -251,6 +251,7 @@ pub(crate) fn col_params(d: &Bound<'_, PyDict>) -> PyResult<Params> {
         jet_pt: g("jetPt").unwrap_or(5.0),
         jets: g("jets").unwrap_or(1.0),
         jet_plane: g("jetPlane").unwrap_or(1.0),
+        mpi: g("mpi").unwrap_or(1.0),
         col_a: g("colA")?,
         col_b: g("colB")?,
         lumi: g("lumi")?,

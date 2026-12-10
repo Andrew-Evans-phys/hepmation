@@ -153,12 +153,20 @@ fn kin(rs: f64, pt2: f64, y3: f64, y4: f64) -> (f64, f64, f64, f64, f64) {
 
 /// All channels at a point, with weights x1 f1 x2 f2 dσ̂/dt̂ (nb GeV⁻²).
 pub fn channels(rs: f64, pt2: f64, y3: f64, y4: f64) -> Vec<Chan> {
+    channels_reg(rs, pt2, y3, y4, 0.0)
+}
+
+/// channels with the multiparton-interaction regularization at p⊥0:
+/// dσ/dp⊥² × (p⊥²/(p⊥² + p⊥0²))² and αs at p⊥² + p⊥0² (Sjöstrand and van Zijl).
+pub fn channels_reg(rs: f64, pt2: f64, y3: f64, y4: f64, pt0: f64) -> Vec<Chan> {
     let (x1, x2, s, t, u) = kin(rs, pt2, y3, y4);
     let mut out = Vec::new();
     if x1.max(x2) > X_MAX || rs / 2.0 * (1.0 - x1.max(x2)) < E_LEFT {
         return out;
     }
-    let pre = PI * alpha_s(pt2).powi(2) / (s * s) * GEV2_NB;
+    let p02 = pt0 * pt0;
+    let damp = (pt2 / (pt2 + p02)).powi(2);
+    let pre = PI * alpha_s(pt2 + p02).powi(2) / (s * s) * GEV2_NB * damp;
     let ps = partons();
     let f1: Vec<f64> = ps.iter().map(|&p| pdf(p, x1)).collect();
     let f2: Vec<f64> = ps.iter().map(|&p| pdf(p, x2)).collect();
@@ -184,48 +192,62 @@ pub fn channels(rs: f64, pt2: f64, y3: f64, y4: f64) -> Vec<Chan> {
 /// The phase-space table of one (√s, p⊥ min): points drawn from a 1/p⊥⁴
 /// shape and flat rapidities, with their weights; σ is their mean.
 pub struct Table {
+    pt0: f64,
     pts: Vec<[f64; 3]>,
     cum: Vec<f64>,
     pub sigma: f64,
 }
 
-fn build(rs: f64, ptmin: f64) -> Table {
+fn build(rs: f64, ptmin: f64, pt0: f64) -> Table {
     // a private generator: the table must not depend on the sim's RNG state
-    let mut st: u64 = 0x9E3779B97F4A7C15 ^ ((rs * 1e3) as u64) ^ (((ptmin * 1e3) as u64) << 20);
+    let mut st: u64 = 0x9E3779B97F4A7C15 ^ ((rs * 1e3) as u64) ^ (((ptmin * 1e3) as u64) << 20) ^ (((pt0 * 1e3) as u64) << 40);
     let mut rnd = move || {
         st ^= st << 13;
         st ^= st >> 7;
         st ^= st << 17;
         (st >> 11) as f64 / (1u64 << 53) as f64
     };
-    let ymax = (rs / ptmin).ln();
+    let p02 = pt0 * pt0;
+    let ymax = (rs / ptmin.max(0.3)).ln();
     let (mut pts, mut cum) = (Vec::with_capacity(N_PTS), Vec::with_capacity(N_PTS));
     let mut tot = 0.0;
     for _ in 0..N_PTS {
         let r = rnd().max(1e-12);
-        let pt2 = ptmin * ptmin / r;
+        // proposal in p⊥²: p⊥min²/p⊥⁴ above p⊥min, or p⊥0²/(p⊥² + p⊥0²)² from 0
+        let (pt2, dens) = if pt0 > 0.0 {
+            let q = (p02 * r / (1.0 - r).max(1e-12)).max(1e-6);
+            (q, p02 / ((q + p02) * (q + p02)))
+        } else {
+            let q = ptmin * ptmin / r;
+            (q, ptmin * ptmin / (q * q))
+        };
         let y3 = (2.0 * rnd() - 1.0) * ymax;
         let y4 = (2.0 * rnd() - 1.0) * ymax;
-        let w: f64 = channels(rs, pt2, y3, y4).iter().map(|c| c.w).sum();
-        // proposal density: p⊥min²/p⊥⁴ in p⊥², 1/(2 ymax) in each rapidity
-        let w = w * pt2 * pt2 / (ptmin * ptmin) * 4.0 * ymax * ymax;
+        let w: f64 = if pt2 >= ptmin * ptmin { channels_reg(rs, pt2, y3, y4, pt0).iter().map(|c| c.w).sum() } else { 0.0 };
+        // and 1/(2 ymax) in each rapidity
+        let w = w / dens * 4.0 * ymax * ymax;
         tot += w;
         pts.push([pt2, y3, y4]);
         cum.push(tot);
     }
-    Table { pts, cum, sigma: tot / N_PTS as f64 }
+    Table { pt0, pts, cum, sigma: tot / N_PTS as f64 }
 }
 
-/// The table for √s (GeV) and p⊥ min (GeV), cached.
 static CACHE: OnceLock<Mutex<HashMap<(i64, i64), Arc<Table>>>> = OnceLock::new();
 
+
 pub fn table(rs: f64, ptmin: f64) -> Arc<Table> {
-    let key = ((rs * 1e3).round() as i64, (ptmin * 1e3).round() as i64);
+    table_reg(rs, ptmin, 0.0)
+}
+
+/// The table for √s, p⊥ min and the regularization p⊥0 (0: none), cached.
+pub fn table_reg(rs: f64, ptmin: f64, pt0: f64) -> Arc<Table> {
+    let key = ((rs * 1e3).round() as i64, (ptmin * 1e3).round() as i64 + ((pt0 * 1e3).round() as i64) * 1_000_000_000);
     let c = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(t) = c.lock().unwrap().get(&key) {
         return t.clone();
     }
-    let t = Arc::new(build(rs, ptmin));
+    let t = Arc::new(build(rs, ptmin, pt0));
     let mut g = c.lock().unwrap();
     if g.len() > 8 {
         g.clear();
@@ -365,11 +387,15 @@ pub fn sample(np: &mut NumbaRng, rs: f64, ptmin: f64, three_d: bool) -> Option<J
     if rs <= 2.0 * ptmin + 2.0 * E_LEFT {
         return None;
     }
-    let tb = table(rs, ptmin);
+    sample_from(np, &table(rs, ptmin), rs, three_d)
+}
+
+/// Draw a scatter from a table (jets or multiparton interactions).
+pub fn sample_from(np: &mut NumbaRng, tb: &Table, rs: f64, three_d: bool) -> Option<Jet> {
     let r = np.random() * tb.cum[tb.cum.len() - 1];
     let k = tb.cum.partition_point(|&c| c <= r).min(tb.pts.len() - 1);
     let [pt2, y3, y4] = tb.pts[k];
-    let ch = channels(rs, pt2, y3, y4);
+    let ch = channels_reg(rs, pt2, y3, y4, tb.pt0);
     if ch.is_empty() {
         return None;
     }
@@ -548,7 +574,7 @@ impl Collider {
         if groups.is_empty() {
             return None;
         }
-        let e0 = c.group_energy(&[a.to_vec(), b.to_vec()]);
+        let e0 = event_energy(c, &[a.to_vec(), b.to_vec()]);
         // apply: drop the struck valence quarks, add the new particles
         for &ug in &gone {
             if let Some(i) = (0..c.s.n).find(|&i| c.s.uid[i] == ug) {
@@ -632,7 +658,7 @@ impl Collider {
         }
         let every: Vec<usize> = all_groups.iter().flatten().cloned().collect();
         for _ in 0..4 {
-            let de = e0 - c.group_energy(&all_groups);
+            let de = e0 - event_energy(c, &all_groups);
             if de.abs() < 0.01 {
                 break;
             }
@@ -656,6 +682,13 @@ impl Collider {
             fmt_g(one_in.max(1.0), 2)
         ))
     }
+}
+
+/// Energy (MeV) of the groups plus the potential between all hadrons and
+/// along every gluon bond (what the ledger counts; differences only matter).
+pub fn event_energy(c: &mut Ctx, groups: &[Vec<usize>]) -> f64 {
+    let e = c.group_energy(groups);
+    e + c.cross_total() * E0_MEV
 }
 
 fn mul(p: &V4, k: f64) -> V4 {
@@ -725,6 +758,11 @@ mod print {
     fn sigmas() {
         for rs in [53.0, 200.0, 546.0, 900.0, 1000.0] {
             let inel = super::super::hard::sigma_inel(rs);
+            println!("rs {rs} MPI tuned <n> {:.2}", super::table_reg(rs, 0.0, super::super::mpi::pt0(rs)).sigma / inel);
+            for pt0 in [1.2, 1.5, 2.0, 2.5] {
+                let s = super::table_reg(rs, 0.0, pt0).sigma;
+                println!("rs {rs} MPI pt0 {pt0}: {:.1} mb  (<n> {:.2})", s / 1e6, s / inel);
+            }
             for pt in [2.0, 3.0, 5.0, 10.0] {
                 let s = super::sigma(rs, pt);
                 println!("rs {rs} ptmin {pt}: {:.3} mb  ({:.3} of inel {:.1} mb)", s / 1e6, s / inel, inel / 1e6);
