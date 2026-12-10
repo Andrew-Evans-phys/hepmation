@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/hepmation-core", "crates/hepmation-physics", "crates/hepmation-py"]
+members = ["crates/hepmation-core", "crates/hepmation-physics", "crates/hepmation-engine", "crates/hepmation-py"]
 
 [workspace.package]
 version = "0.1.0"

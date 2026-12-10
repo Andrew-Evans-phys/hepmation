@@ -66,6 +66,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hepmation-engine"
+version = "0.1.0"
+dependencies = [
+ "hepmation-core",
+ "hepmation-physics",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hepmation-physics"
 version = "0.1.0"
 dependencies = [
@@ -79,6 +89,7 @@ name = "hepmation-py"
 version = "0.1.0"
 dependencies = [
  "hepmation-core",
+ "hepmation-engine",
  "hepmation-physics",
  "numpy",
  "pyo3",

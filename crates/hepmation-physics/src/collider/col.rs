@@ -147,7 +147,7 @@ pub struct LundWarn {
 }
 
 /// The collider's state (collider.py Collider).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Collider {
     pub events: VecDeque<Event>,
     pub stats: Vec<(String, i64)>,

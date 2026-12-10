@@ -1107,3 +1107,26 @@ impl Physics {
         Ok(self.lookup.species_id(m, a.as_slice()?, fl.as_slice()?, sp.as_slice()?))
     }
 }
+
+impl Physics {
+    /// Copy the collider and decay state into a native engine (parity checks).
+    pub(crate) fn export_native(&self, e: &mut hepmation_engine::Engine) {
+        e.col = self.col.clone().unwrap_or_else(hepmation_physics::collider::col::Collider::new);
+        match &self.decay {
+            Some(rt) => {
+                let r = rt.d.rates;
+                e.dec = Some(hepmation_engine::engine::DecayRt {
+                    t: rt.t.clone(),
+                    d: rt.d.clone(),
+                    thr: rt.thr.clone(),
+                    jobs: Vec::new(),
+                    key: [r.pi_rate, r.em_rate, r.weak_n, r.weak_exp],
+                });
+                e.kst = rt.kst.clone();
+                e.bst = rt.bst.clone();
+                e.mix = rt.cfg.clone();
+            }
+            None => e.dec = None,
+        }
+    }
+}

@@ -72,6 +72,7 @@ fn sq(x: f64) -> f64 {
 }
 
 /// The mixing settings: neutral kaon ids, B pairs (made, partner, x), CP violation.
+#[derive(Clone)]
 pub struct MixCfg {
     pub k0: i64,
     pub k0b: i64,

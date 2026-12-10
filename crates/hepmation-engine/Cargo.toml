@@ -1,0 +1,12 @@
+[package]
+name = "hepmation-engine"
+description = "The native HEPmation engine: the whole simulation step, presets and sim state in Rust, no Python"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hepmation-core = { path = "../hepmation-core" }
+hepmation-physics = { path = "../hepmation-physics" }
+serde = { workspace = true }
+serde_json = { version = "1", features = ["float_roundtrip"] }

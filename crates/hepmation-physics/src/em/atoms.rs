@@ -99,7 +99,7 @@ pub struct Nuclei<'a> {
 }
 
 /// The layer's state between steps plus this step's counters.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Atoms {
     pub be: Vec<Bound>,
     pub ap: Vec<APh>,

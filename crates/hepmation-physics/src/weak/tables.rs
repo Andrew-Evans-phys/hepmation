@@ -191,6 +191,7 @@ pub struct Rates {
 }
 
 /// The species tables and the strong-split cache.
+#[derive(Clone)]
 pub struct Tables<'a> {
     pub sp: &'a Species,
     pub lk: &'a Lookup,
@@ -923,6 +924,7 @@ pub fn total_rate(chs: &[Channel], r: &Rates, gamma_n: f64) -> f64 {
 }
 
 /// Decays.build: every species' channels and total rate.
+#[derive(Clone)]
 pub struct DecayTables {
     pub chan: HashMap<i64, Vec<Channel>>,
     pub rate: HashMap<i64, f64>,

@@ -67,6 +67,17 @@ Phase 4 of 7 (nuclear and electromagnetic).
   ground-state tables run here too, so a step on this path calls no Numba
   kernel; Numba only still owns the shared random state. The old model
   without string-flip hadrons is not part of the rebuild.
+- Phase 6, in progress: `crates/hepmation-engine` is the native engine, with
+  the whole step in Rust and no Python at run time. It holds Sim's state (`World`),
+  the step with its schedules (atoms, decays, nuclear decays, collider, drawn
+  virtual photons), the presets, and spawn and launch. Its constants come from
+  `data/consts.json`, which `tools/dump_consts.py` writes from the Python engine.
+  It owns both random streams (Numba's and numpy's Mersenne Twister, plus
+  numpy's PCG64 `default_rng` for placing presets). So `hepmation.Engine.load(preset, scale,
+  seed)` builds the same scene as the Python engine, and the two step identically:
+  `tools/parity/load_eq.py` and `native_eq.py` compare every array, counter,
+  log and random state after each step. They agree bit for bit on all presets
+  and on the 19 collider cases.
 
 `cargo run --release --example bench_motion -- DIR` times one motion step on a state
 dumped from the Python engine.
