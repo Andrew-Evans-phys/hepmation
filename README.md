@@ -24,12 +24,12 @@ engine reproduces its physics; `MODEL.md` there is the physics spec.
 
 ## Physics model
 
-[MODEL.md](MODEL.md) describes the physics exactly as the engine runs it: units,
-particles and hadrons, the forces, string flips and breaking, the nuclear and weak
-forces, the collider, and which constants are fitted to data and which are guesses.
-It is the single living reference and is updated in the same change as the physics.
-Until the rebuild finishes it describes the Python engine, which the Rust engine
-must match (see Status).
+[MODEL.md](MODEL.md) explains the physics as the engine runs it, for a particle
+physicist who is not a QCD specialist: the string-flip model of confinement, hadron
+inertia, string breaking, the parton shower and gluon kinks, the nuclear force,
+decays, the collider, and which constants are measured, borrowed, fitted or guessed.
+Its figures and animations are made by the engine itself (`docs/model/`). It is the
+single living reference and is updated in the same change as the physics.
 
 ## Status
 
