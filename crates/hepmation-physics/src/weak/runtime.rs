@@ -7,6 +7,7 @@
 //! collider makes the gluon loop.
 
 use super::exec::{execute, World};
+use super::levels;
 use super::mixing::{b_flip, k_flavor, k_flip, Cx, MixCfg};
 use super::tables::{
     ckm2, gamma_sl, kappa_n, lowest, total_rate, weights, Channel, DecayTables, Kind, Tables, FL_B, FL_C, FL_D, FL_U,
@@ -398,9 +399,64 @@ pub fn plan(e: &Env, s: &St, t: &mut Tables, rt: &DecayTables, thr_c: &mut HashM
     let kd = GKind { hg: &*s.hg, a: &*s.a, fl: &*s.fl, sp: &*s.sp };
     let c_light = e.k.c_light;
     let mq_e0 = c_light * c_light;
+    // meson levels (levels.rs): tagged light levels, heavy quarkonia below
+    // open flavor by their invariant mass
+    let mut lvl_done: HashSet<usize> = HashSet::new();
+    if !t.tags.is_empty() {
+        let live: HashSet<i64> = s.uid[..s.n].iter().copied().collect();
+        t.tags.retain(|u, _| live.contains(u));
+    }
+    for h in 0..nh {
+        if !(hm[h][2] < 0 && hm[h][0] >= 0 && hm[h][1] >= 0) {
+            continue;
+        }
+        let (m0, m1) = (hm[h][0] as usize, hm[h][1] as usize);
+        let (iq, ia) = if s.a[m0] == 0 { (m0, m1) } else { (m1, m0) };
+        let (fq, fa) = (s.fl[iq], s.fl[ia]);
+        let aligned = s.sp[m0] == s.sp[m1];
+        let key = s.uid[m0].min(s.uid[m1]);
+        let (ek, px, py, pz) = motion_state(e.lk, &[m0, m1], s.vx, s.vy, s.vz, &kd);
+        let e_ = en[h] + ek;
+        let pc = mq_e0 / c_light;
+        let minv = (e_ * e_ - pc * pc * (px * px + py * py + pz * pz)).max(0.0).sqrt() * E0_MEV;
+        let mut k = None;
+        if let Some(&tk) = t.tags.get(&key) {
+            if levels::fits(tk, fq, fa, aligned) {
+                k = Some(tk);
+            } else {
+                t.tags.remove(&key);
+            }
+        }
+        let tagged = k.is_some();
+        if k.is_none() && fq == fa && (fq == FL_C || fq == FL_B) && r[h] > 0.0 {
+            let thr_o = [FL_U, FL_D]
+                .iter()
+                .map(|&x| lowest(e.lk, &[(fq, 0), (x, 1)]).2 + lowest(e.lk, &[(x, 0), (fq, 1)]).2)
+                .fold(f64::INFINITY, f64::min);
+            if minv < thr_o {
+                k = levels::nearest_heavy(fq, aligned as i64, minv);
+            }
+        }
+        let Some(k) = k else { continue };
+        if levels::LEVELS[k].ground {
+            continue;
+        }
+        if !tagged {
+            t.tags.insert(key, k);
+        }
+        let ii = canon_order(s, &[m0, m1]);
+        let qs_ = quarks_of(s, &ii);
+        let chs = levels::channels(t, k, &qs_, minv);
+        lvl_done.insert(h);
+        r[h] = 0.0;
+        if !chs.is_empty() {
+            r[h] = total_rate(&chs, &rt.rates, rt.gamma_n);
+            exc_ch.insert(h, chs);
+        }
+    }
     // heavy quarkonia above open-flavor threshold break as strings
     for h in 0..nh {
-        if !(hm[h][2] < 0 && hm[h][0] >= 0 && r[h] > 0.0) {
+        if !(hm[h][2] < 0 && hm[h][0] >= 0 && r[h] > 0.0) || lvl_done.contains(&h) {
             continue;
         }
         let (m0, m1) = (hm[h][0] as usize, hm[h][1] as usize);
@@ -432,6 +488,9 @@ pub fn plan(e: &Env, s: &St, t: &mut Tables, rt: &DecayTables, thr_c: &mut HashM
     }
     for h in 0..nh {
         if !(sids[h] >= 0 && excs[h] >= EXC_MIN) {
+            continue;
+        }
+        if lvl_done.contains(&h) {
             continue;
         }
         let m = hm[h];
@@ -545,7 +604,7 @@ pub(crate) fn capture_channel_l(qs: &[Q], anti: bool, muon: bool) -> Channel {
         (false, true) => "p μ⁻ → n νμ (muon capture)",
     };
     Channel { kind: Kind::Weak, heir: Some(heir), hadrons: vec![], leptons: vec![nu], photons: 0, gamma: 1.0,
-              text: text.to_string(), fixed: None, string: false, gluons: None }
+              text: text.to_string(), fixed: None, string: false, gluons: None, heir_sp: None, heir_m: None, heir_lv: None, m_nom: None }
 }
 
 /// weak.Decays.pick
@@ -651,7 +710,21 @@ pub fn run_job(wd: &mut World, t: &mut Tables, rt: &DecayTables, cfg: &MixCfg, n
         };
     }
     match try_execute(wd, rt, np, nb, bonded, max_n, &idx, &qs, &chs, None, job.shift, job.extra, &oth) {
-        Ok(Some((kind, text, cx, cy))) => JobOut::Done { kind, text, cx, cy, ec: None },
+        Ok(Some((kind, text, cx, cy))) => {
+            // a meson level hands its tag to its heir (or drops it)
+            if idx.len() == 2 && !t.tags.is_empty() {
+                let key = job.uids.iter().copied().min().unwrap();
+                if t.tags.remove(&key).is_some() {
+                    if let Some(lv) = chs.iter().find(|c| c.text == text).and_then(|c| c.heir_lv) {
+                        if idx.iter().all(|&i| i < wd.s.n) {
+                            let k2 = wd.s.uid[idx[0]].min(wd.s.uid[idx[1]]);
+                            t.tags.insert(k2, lv);
+                        }
+                    }
+                }
+            }
+            JobOut::Done { kind, text, cx, cy, ec: None }
+        }
         Ok(None) => JobOut::Skip,
         Err(g) => g,
     }
@@ -665,11 +738,11 @@ fn k_channel(t: &Tables, rt: &DecayTables, cfg: &MixCfg, sid: i64, tag: &str) ->
         let c = if tag == "000" {
             Channel { kind: Kind::Weak, heir: Some(vec![u, u]), hadrons: vec![vec![(u, 0), (u, 1)], vec![(u, 0), (u, 1)]],
                       leptons: vec![], photons: 0, gamma: 1.0, text: "K⁰ → π⁰ π⁰ π⁰".into(), fixed: None,
-                      string: false, gluons: None }
+                      string: false, gluons: None, heir_sp: None, heir_m: None, heir_lv: None, m_nom: None }
         } else {
             Channel { kind: Kind::Weak, heir: Some(vec![d, u]), hadrons: vec![vec![(u, 0), (d, 1)], vec![(u, 0), (u, 1)]],
                       leptons: vec![], photons: 0, gamma: 1.0, text: "K⁰ → π⁻ π⁺ π⁰".into(), fixed: None,
-                      string: false, gluons: None }
+                      string: false, gluons: None, heir_sp: None, heir_m: None, heir_lv: None, m_nom: None }
         };
         return Some(if sid == cfg.k0 { c } else { t.conj_channel(&c, cfg.k0b) });
     }
@@ -734,7 +807,8 @@ fn run_kaon(wd: &mut World, t: &mut Tables, rt: &DecayTables, cfg: &MixCfg, np: 
     let sid = if own > 0 { cfg.k0 } else { cfg.k0b };
     let Some(c) = k_channel(t, rt, cfg, sid, tag) else { return JobOut::Skip };
     let ch = Channel { kind: c.kind, heir: c.heir, hadrons: c.hadrons, leptons: c.leptons, photons: c.photons,
-                       gamma: c.gamma, text: c.text + txt, fixed: None, string: false, gluons: None };
+                       gamma: c.gamma, text: c.text + txt, fixed: None, string: false, gluons: None, heir_sp: None,
+                       heir_m: None, heir_lv: None, m_nom: None };
     let ii = [qi, ai];
     let qs = quarks_of(wd.s, &ii);
     match try_execute(wd, rt, np, nb, bonded, max_n, &ii, &qs, &[], Some(&ch), 0.0, 0.0, &[]) {

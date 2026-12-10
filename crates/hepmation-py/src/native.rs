@@ -248,6 +248,12 @@ impl Engine {
         self.e.classify();
     }
 
+    /// A meson level (ψ(2S), χc1(1P), f₂(1270), ...) at rest at the collider's
+    /// vertex, as a real q q̄ that decays in the sim. Returns whether it was made.
+    fn make_level(&mut self, name: &str) -> bool {
+        self.e.make_level(name)
+    }
+
     /// Set a setting (P[key] = value).
     fn set(&mut self, key: &str, value: f64) {
         self.e.w.p.set(key, value);

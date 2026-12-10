@@ -2,7 +2,9 @@
 //! HEPmation: the desktop app (egui + wgpu) on the native engine.
 
 mod app;
+mod collider_ui;
 mod plots;
+mod res_picker;
 mod settings;
 mod studio;
 
