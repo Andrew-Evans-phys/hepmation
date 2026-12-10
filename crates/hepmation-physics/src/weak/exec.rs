@@ -236,6 +236,47 @@ impl World<'_, '_> {
         }
     }
 
+    /// Put hadron ii at its ground size, then stretch it about its center
+    /// until its rest energy is m (MeV): an excited level of the sim is a
+    /// stretched string (levels.rs).
+    pub fn stretch_to_mass(&mut self, ii: &[usize], m: f64) {
+        self.to_ground_size(ii);
+        if self.rest(ii) >= m {
+            return;
+        }
+        let (w, h, d) = (self.e.w(), self.e.h(), self.d());
+        let (x0, y0, z0) = (self.s.x[ii[0]], self.s.y[ii[0]], self.s.z[ii[0]]);
+        let dx: Vec<f64> = ii.iter().map(|&i| pymod(self.s.x[i] - x0 + w / 2.0, w) - w / 2.0).collect();
+        let dy: Vec<f64> = ii.iter().map(|&i| pymod(self.s.y[i] - y0 + h / 2.0, h) - h / 2.0).collect();
+        let dz: Vec<f64> = ii.iter().map(|&i| self.dz(self.s.z[i] - z0)).collect();
+        let k = ii.len() as f64;
+        let (cx, cy, cz) = (dx.iter().sum::<f64>() / k, dy.iter().sum::<f64>() / k, dz.iter().sum::<f64>() / k);
+        let put = |me: &mut Self, f: f64| {
+            for (t, &i) in ii.iter().enumerate() {
+                me.s.x[i] = pymod(x0 + cx + f * (dx[t] - cx), w);
+                me.s.y[i] = pymod(y0 + cy + f * (dy[t] - cy), h);
+                if d > 0.0 {
+                    me.s.z[i] = me.wrapz(z0 + cz + f * (dz[t] - cz));
+                }
+            }
+            me.rest(ii)
+        };
+        let (mut lo, mut hi) = (1.0, 2.0);
+        while put(self, hi) < m && hi < 256.0 {
+            lo = hi;
+            hi *= 2.0;
+        }
+        for _ in 0..50 {
+            let mid = 0.5 * (lo + hi);
+            if put(self, mid) < m {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        put(self, 0.5 * (lo + hi));
+    }
+
     /// rest energy (MeV) of hadron ii
     fn rest(&self, ii: &[usize]) -> f64 {
         hadron_energy(self.e, self.s, Self::members(ii)) * E0_MEV
@@ -321,6 +362,14 @@ impl World<'_, '_> {
         true
     }
 
+    fn restore_pos(&mut self, idx: &[usize], pos0: &[[f64; 3]]) {
+        for (k, &i) in idx.iter().enumerate() {
+            self.s.x[i] = pos0[k][0];
+            self.s.y[i] = pos0[k][1];
+            self.s.z[i] = pos0[k][2];
+        }
+    }
+
     fn undo(&mut self, idx: &[usize], old_fl: &[i64], old_sp: &[i64], n_before: usize) {
         for (k, &i) in idx.iter().enumerate() {
             self.s.fl[i] = old_fl[k];
@@ -404,7 +453,7 @@ pub fn execute(wd: &mut World, np: &mut NumbaRng, nb: &mut NumbaRng, idx: &[usiz
     let v_par: Vec<[f64; 3]> = idx.iter().map(|&i| [wd.s.vx[i], wd.s.vy[i], wd.s.vz[i]]).collect();
     let x_par = wd.local(idx) - wd.rest(idx);
     let p_par = [ppx * P0_MEV, ppy * P0_MEV, ppz * P0_MEV];
-    let e_avail = (e_par * e_par - dot3(&p_par, &p_par)).max(0.0).sqrt() + shift;
+    let e_avail = ch.m_nom.unwrap_or_else(|| (e_par * e_par - dot3(&p_par, &p_par)).max(0.0).sqrt()) + shift;
     let (x0, y0, z0) = (wd.s.x[idx[0]], wd.s.y[idx[0]], wd.s.z[idx[0]]);
     let k = idx.len() as f64;
     let gx: Vec<f64> = idx.iter().map(|&i| pymod(wd.s.x[i] - x0 + w / 2.0, w) - w / 2.0).collect();
@@ -414,6 +463,7 @@ pub fn execute(wd: &mut World, np: &mut NumbaRng, nb: &mut NumbaRng, idx: &[usiz
     let fail = ExecOut { ok: false, cx, cy };
     let old_fl: Vec<i64> = idx.iter().map(|&i| wd.s.fl[i]).collect();
     let old_sp: Vec<i64> = idx.iter().map(|&i| wd.s.sp[i]).collect();
+    let pos0: Vec<[f64; 3]> = idx.iter().map(|&i| [wd.s.x[i], wd.s.y[i], wd.s.z[i]]).collect();
     if ch.string {
         let ok = wd.annihilate_string(np, idx, ch, e_par, p_par, &old_fl);
         return ExecOut { ok, cx, cy };
@@ -424,12 +474,18 @@ pub fn execute(wd: &mut World, np: &mut NumbaRng, nb: &mut NumbaRng, idx: &[usiz
     if let Some(heir) = &ch.heir {
         let hq: Vec<Q> = heir.iter().zip(qs).map(|(&f, q)| (f, q.1)).collect();
         let mut spn = mirror_spins(&hq, lowest(wd.e.lk, &hq).3);
+        if let Some(hs) = &ch.heir_sp {
+            spn = hs.clone();
+        }
         if hq.len() == 2 && hq[0].0 == hq[1].0 && spn[0] != spn[1] {
             spn = if wd.s.uid[idx[0]] < wd.s.uid[idx[1]] { vec![1, -1] } else { vec![-1, 1] };
         }
         for (t, &i) in idx.iter().enumerate() {
             wd.s.fl[i] = heir[t];
             wd.s.sp[i] = spn[t];
+        }
+        if let Some(mt) = ch.heir_m {
+            wd.stretch_to_mass(idx, mt);
         }
         masses.push(wd.rest(idx));
         prods.push(Prod::Heir(idx.to_vec()));
@@ -473,12 +529,14 @@ pub fn execute(wd: &mut World, np: &mut NumbaRng, nb: &mut NumbaRng, idx: &[usiz
     let msum = py_sum(masses.iter().copied());
     if msum >= e_avail || prods.len() < 2 {
         wd.undo(idx, &old_fl, &old_sp, n_before);
+            wd.restore_pos(idx, &pos0);
         return fail;
     }
     if extra != 0.0 && others.len() >= 2 {
         let s = &mut *wd.s;
         if !give_energy(nb, others, s.vx, s.vy, s.vz, extra / E0_MEV, d) {
             wd.undo(idx, &old_fl, &old_sp, n_before);
+            wd.restore_pos(idx, &pos0);
             return fail;
         }
     }
@@ -553,6 +611,7 @@ pub fn execute(wd: &mut World, np: &mut NumbaRng, nb: &mut NumbaRng, idx: &[usiz
                 wd.s.vz[i] = v_par[t][2];
             }
             wd.undo(idx, &old_fl, &old_sp, n_before);
+            wd.restore_pos(idx, &pos0);
             return fail;
         }
     }

@@ -28,7 +28,7 @@ use hepmation_physics::strong::flips::hadron_ac;
 use hepmation_physics::strong::kinematics::{motion_state, Kind as MKind};
 use hepmation_physics::strong::kinks;
 use hepmation_physics::strong::numba_rng::{NumbaRng, RndState};
-use hepmation_physics::strong::strings::hadron_ef;
+use hepmation_physics::strong::strings::hadron_ef_keep;
 use hepmation_physics::weak::exec::World as WWorld;
 use hepmation_physics::weak::mixing::{b_plan, kaon_plan, Cx, MixCfg};
 use hepmation_physics::weak::runtime::{plan, run_job, Job, JobOut, Params as DecParams};
@@ -371,7 +371,24 @@ impl Engine {
         let env = Env { prm: &w.prm, k: &self.fix, lk };
         let mut s = St { n: n0, ..st!(w) };
         let mut f = fx!(w);
-        let r = hadron_ef(&env, &mut s, &mut rng, &mut f, &mut w.hc, &mut w.uidc, &rows, g.nh, dt);
+        let keep: HashSet<i64> = match self.dec.as_ref() {
+            Some(d) if !d.t.tags.is_empty() => {
+                let tagged: HashSet<i64> = d.t.tags.keys().copied().collect();
+                let mut k = HashSet::new();
+                for r_ in &rows {
+                    if r_[2] < 0 && r_[0] >= 0 && r_[1] >= 0 {
+                        let (u0, u1) = (s.uid[r_[0] as usize], s.uid[r_[1] as usize]);
+                        if tagged.contains(&u0.min(u1)) {
+                            k.insert(u0);
+                            k.insert(u1);
+                        }
+                    }
+                }
+                k
+            }
+            _ => HashSet::new(),
+        };
+        let r = hadron_ef_keep(&env, &mut s, &mut rng, &mut f, &mut w.hc, &mut w.uidc, &rows, g.nh, dt, &keep);
         w.fx.n = f.n;
         w.hout[0] = r.n as i64;
         w.hout[1] = g.nflip as i64;
@@ -724,6 +741,14 @@ impl Engine {
         r
     }
 
+    /// A meson level (weak::levels, by name) at rest at the collider's
+    /// vertex: a real q q̄ the decay engine then decays.
+    pub fn make_level(&mut self, name: &str) -> bool {
+        self.ensure_tables();
+        let name = name.to_string();
+        self.col_op(|col, c| col.make_level_event(c, &name))
+    }
+
     // ---- virtual photons (drawing) ----
 
     /// Sim.charged_objects: (lepton?, id, x, y, charge)
@@ -1017,6 +1042,9 @@ impl Engine {
         }
         let b = builtin();
         let mut t = Tables::new(&b.0, &b.1, table("QF3"), table("MQ_HF"));
+        if let Some(old) = self.dec.take() {
+            t.tags = old.t.tags;
+        }
         let d = build(&mut t, Rates { pi_rate: key[0], em_rate: key[1], weak_n: key[2], weak_exp: key[3] });
         self.dec = Some(DecayRt { t, d, thr: HashMap::new(), jobs: Vec::new(), key });
     }

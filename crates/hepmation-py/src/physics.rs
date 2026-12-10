@@ -945,7 +945,7 @@ impl Physics {
         let prm = prm.as_slice()?;
         let env = Env { prm, k: fixed, lk: &self.lookup };
         let chan = Channel { kind: Kind::Weak, heir: ch.0, hadrons: ch.1, leptons: ch.2, photons: ch.3, gamma: 0.0,
-                             text: String::new(), fixed: None, string: ch.4, gluons: None };
+                             text: String::new(), fixed: None, string: ch.4, gluons: None, heir_sp: None, heir_m: None, heir_lv: None, m_nom: None };
         // SAFETY: both addresses are live rnd_state_t buffers the caller keeps
         let mut np = unsafe { NumbaRng::from_addr(np_addr) };
         let mut nb = unsafe { NumbaRng::from_addr(rng_addr) };
