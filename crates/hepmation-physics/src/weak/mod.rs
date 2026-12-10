@@ -5,3 +5,4 @@ pub mod tables;
 pub mod exec;
 pub mod runtime;
 pub mod mixing;
+pub mod lepdec;

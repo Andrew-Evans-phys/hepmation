@@ -708,6 +708,47 @@ impl Physics {
         Ok((rt.jobs.len(), osc))
     }
 
+    /// Decays.decay_muons then decay_taus in Rust. Returns (n, logs), a log
+    /// (text, tau?): a tau decay counts as dec_weak, a muon's as mu_dec.
+    #[allow(clippy::too_many_arguments)]
+    fn lepton_decays<'py>(&mut self, arrs: &Bound<'py, PyDict>, ev: &Bound<'py, PyDict>, n: usize,
+                          prm: PyReadonlyArray1<'py, f64>, uidc: &Bound<'py, PyArray1<i64>>, hc: &Bound<'py, PyArray1<i64>>,
+                          max_n: usize, dt: f64, np_addr: usize) -> PyResult<(usize, Vec<(String, bool)>)> {
+        use hepmation_physics::weak::exec::World;
+        use hepmation_physics::weak::lepdec::{decay_muons, decay_taus};
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        let rt = self.decay.as_mut().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call decay_tables first"))?;
+        state!(arrs, n, st);
+        ph_state!(ev, phs, pn_s);
+        lep_state!(ev, lep, ln_s);
+        let (ga, gb, gt, gca, gcb, gn) = (i1(ev, "gl_a")?, i1(ev, "gl_b")?, f1(ev, "gl_t")?, i1(ev, "gl_ca")?, i1(ev, "gl_cb")?, i1(ev, "gl_n")?);
+        let (mut ga, mut gb, mut gt, mut gca, mut gcb, mut gn) = (ga.readwrite(), gb.readwrite(), gt.readwrite(), gca.readwrite(), gcb.readwrite(), gn.readwrite());
+        let gns = gn.as_slice_mut()?;
+        let mut gls = Gl { a: ga.as_slice_mut()?, b: gb.as_slice_mut()?, t: gt.as_slice_mut()?, ca: gca.as_slice_mut()?, cb: gcb.as_slice_mut()?, n: gns[0] };
+        let mut uw = uidc.readwrite();
+        let us = uw.as_slice_mut()?;
+        let mut hw = hc.readwrite();
+        let hs = hw.as_slice_mut()?;
+        let (mut uv, mut hv) = (us[0], hs[0]);
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        // SAFETY: a live rnd_state_t buffer the caller keeps
+        let mut np = unsafe { NumbaRng::from_addr(np_addr) };
+        let logs = {
+            let mut wd = World { e: &env, s: &mut st, gl: &mut gls, lep: &mut lep, ph: &mut phs, uidc: &mut uv, hc: &mut hv,
+                                 osc: [0, 0] };
+            let mut l = decay_muons(&mut wd, &mut np, &rt.d, dt);
+            l.extend(decay_taus(&mut wd, &mut np, &rt.d, max_n, dt));
+            l
+        };
+        us[0] = uv;
+        hs[0] = hv;
+        gns[0] = gls.n;
+        pn_s[0] = phs.n;
+        ln_s[0] = lep.n;
+        Ok((st.n, logs))
+    }
+
     /// Run job k of decay_plan. Returns (status, n, done, gluon): status 0
     /// nothing happened, 1 decayed (done = (kind, text, cx, cy, ec), ec the
     /// (uid, lepton kind) of a captured bound lepton or None), 2 a gluon

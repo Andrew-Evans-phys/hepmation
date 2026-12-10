@@ -112,7 +112,7 @@ impl World<'_, '_> {
         self.e.d()
     }
 
-    fn wrapz(&self, z: f64) -> f64 {
+    pub fn wrapz(&self, z: f64) -> f64 {
         let d = self.d();
         if d > 0.0 {
             pymod(z, d)
@@ -131,7 +131,7 @@ impl World<'_, '_> {
 
     /// Sim.add (spin given, nonzero).
     #[allow(clippy::too_many_arguments)]
-    fn add(&mut self, np: &mut NumbaRng, x: f64, y: f64, c: i64, a: i64, fl: i64, sp: i64, z: f64) -> bool {
+    pub fn add(&mut self, np: &mut NumbaRng, x: f64, y: f64, c: i64, a: i64, fl: i64, sp: i64, z: f64) -> bool {
         let i = self.s.n;
         if i >= self.s.x.len() {
             return false;
@@ -188,7 +188,7 @@ impl World<'_, '_> {
         }
     }
 
-    fn bind(&mut self, idx: &[usize]) {
+    pub fn bind(&mut self, idx: &[usize]) {
         for &i in idx {
             self.s.hg[i] = *self.hc;
         }
@@ -289,7 +289,7 @@ impl World<'_, '_> {
         }
     }
 
-    fn add_lepton(&mut self, x: f64, y: f64, vx: f64, vy: f64, kd: i64, z: f64, vz: f64) -> bool {
+    pub fn add_lepton(&mut self, x: f64, y: f64, vx: f64, vy: f64, kd: i64, z: f64, vz: f64) -> bool {
         let m = self.lep.n as usize;
         if m >= self.lep.x.len() {
             return false;
