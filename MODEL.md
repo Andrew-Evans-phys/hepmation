@@ -9,7 +9,7 @@ The scripts that make them are in `docs/model/src/`.
 
 **Contents**
 
-1. [The model in one page](#1-the-model-in-one-page)
+1. [The model](#1-the-model-in-one-page)
 2. [Units, the box and the time step](#2-units-the-box-and-the-time-step)
 3. [Degrees of freedom](#3-degrees-of-freedom)
 4. [Relativistic motion and hadron inertia](#4-relativistic-motion-and-hadron-inertia)
@@ -35,7 +35,7 @@ The scripts that make them are in `docs/model/src/`.
 
 ---
 
-## 1. The model in one page
+## 1. The model
 
 HEPmation is a **classical, relativistic molecular-dynamics simulation of constituent
 quarks**, with stochastic processes layered on top for everything that is intrinsically
