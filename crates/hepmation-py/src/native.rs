@@ -127,7 +127,7 @@ fn write_state(src: &RndState, addr: usize) {
 /// The native engine.
 #[pyclass(module = "hepmation", unsendable)]
 pub struct Engine {
-    e: NEngine,
+    pub(crate) e: NEngine,
     cool: Option<f64>,
 }
 

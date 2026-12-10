@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+ab_glyph = "0.2.32"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 hepmation-engine = { version = "0.1.0", path = "../hepmation-engine" }
 hepmation-physics = { version = "0.1.0", path = "../hepmation-physics" }

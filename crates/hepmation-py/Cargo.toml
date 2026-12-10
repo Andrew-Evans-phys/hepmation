@@ -13,5 +13,6 @@ crate-type = ["cdylib", "rlib"]
 hepmation-core = { path = "../hepmation-core" }
 hepmation-physics = { path = "../hepmation-physics" }
 hepmation-engine = { path = "../hepmation-engine" }
+hepmation-render = { path = "../hepmation-render" }
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"] }
 numpy = "0.30"

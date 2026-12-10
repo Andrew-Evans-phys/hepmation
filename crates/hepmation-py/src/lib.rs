@@ -15,6 +15,7 @@ const BACKEND: &str = "rust";
 
 mod collider;
 mod native;
+mod render;
 mod physics;
 
 fn f64_zeros(py: Python<'_>, n: usize) -> Py<PyArray1<f64>> {
@@ -237,6 +238,7 @@ fn hepmation(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Rng>()?;
     m.add_class::<physics::Physics>()?;
     m.add_class::<native::Engine>()?;
+    m.add_class::<render::Renderer>()?;
     m.add_function(wrap_pyfunction!(philox4x64, m)?)?;
     m.add_function(wrap_pyfunction!(species, m)?)?;
     m.add_function(wrap_pyfunction!(collider::collider_gen, m)?)?;

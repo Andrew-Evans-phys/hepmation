@@ -634,6 +634,17 @@ impl Layer {
         self.push_all(b, it.collect::<Vec<_>>());
     }
 
+    /// Lines with an RGBA color each (0..255, alpha included), one width.
+    pub fn segments4(&mut self, x0: &[f32], y0: &[f32], x1: &[f32], y1: &[f32], cols: &[[f32; 4]], width: f32) {
+        let b = self.blend;
+        let it = (0..x0.len()).map(|i| {
+            let c = cols[i];
+            [x0[i] + 0.5, y0[i] + 0.5, x1[i] + 0.5, y1[i] + 0.5, c[0] / 255.0, c[1] / 255.0, c[2] / 255.0, c[3] / 255.0,
+             0.0, 0.0, 0.0, 0.0, width, M_SEG, 0.0, 0.0]
+        });
+        self.push_all(b, it.collect::<Vec<_>>());
+    }
+
     /// Circles (width 0: filled), optionally dashed into `dashes` arcs.
     #[allow(clippy::too_many_arguments)]
     pub fn rings(&mut self, cx: &[f32], cy: &[f32], r: &[f32], cols: &[[f32; 3]], width: f32, dashes: f32,
