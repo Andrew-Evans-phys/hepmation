@@ -477,7 +477,7 @@ class Scene:
             for key, b in zip(('colA', 'colB'), beams):
                 P[key] = float(names.index(alias.get(b, b)))
         if process is not None:
-            P['ppProc'] = float({'all': 0, 'W': 1, 'Z': 2, 'H': 3, 'tt': 4}[process])
+            P['ppProc'] = float({'all': 0, 'W': 1, 'Z': 2, 'H': 3, 'tt': 4, 'jets': 5}[process])
         if auto is not None:
             P['colAuto'] = 1.0 if auto else 0.0
 

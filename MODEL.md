@@ -1087,14 +1087,50 @@ the event text gives the true σ and ratio). A parton of each proton (x₁, x₂
   two sea partons leave a quark and an antiquark; two gluons leave color octets, made as
   one quark of each proton changing partners. Charge and baryon number are exact.
 
-There are **no QCD 2 → 2 processes** (no dijets) and **no multiparton interactions**.
-That is why pp events are forward and their multiplicity falls behind data with energy
-(section 18): in this model the only transverse activity in pp comes from the boson
-decays of hard events and the string's ⟨p⊥⟩ ≈ 0.34 GeV per break. Soft events at 500 GeV
-(297 events, `cargo run --release --example pp_shape -- 1 500 25 <seed>`): 18.1 ± 0.6
-charged tracks per collision (10% pass through with 2 tracks), charged ⟨p⊥⟩ 0.53 GeV
-(data about 0.43), 2% of charged hadrons above 2 GeV and 0.1% above 5 GeV, dN_ch/dη ≈ 1.5
-at η = 0 (UA5: 3.0).
+**QCD jets** (`collider/jets.rs`). Two partons scatter hard, q q′, q q, q q̄, q g, g g →
+two partons, at leading order: dσ/(dp⊥² dy₃ dy₄) = Σ x₁f(x₁) x₂f(x₂) dσ̂/dt̂ over all parton
+pairs (u, d, s, c and gluons, the densities above), with the textbook spin- and
+color-averaged |M|² (Ellis, Stirling and Webber, table 7.1; 1/2 for identical final
+partons) and αs at one loop (αs(M_Z) = 0.118, five flavors) at the scale p⊥. The cross
+section above a p⊥ cut (`jetPt`, 5 GeV by default) is integrated once per √s and cut by
+Monte Carlo; for p⊥ > 5 GeV it is 0.9 mb at 546 GeV and 2.1 mb at 900 GeV, 2 to 4% of the
+inelastic cross section (p⊥ > 2 GeV would exceed it at 900 GeV: that is where multiparton
+interactions take over). Jets come two ways: with the trigger (`ppHard` and the "QCD jets"
+process) every triggered collision is a hard scatter above the cut, and with "jets at
+their real rate" (`jets`, on) each colliding pair scatters hard with probability
+σ(jets)/σ_inel.
+
+Color follows the leading-color flow of the subprocess, drawn with the weights of its
+color-ordered pieces (the choices of Pythia's QCD processes): in q q′ → q q′ by t-channel
+gluon exchange each outgoing quark carries the other proton's color, so its string runs
+to the other proton's remnant, as in the soft color exchange; in g g → g g the three
+planar orderings compete by their t-, u- and s-channel weights; and so on. Each struck
+proton leaves a remnant that holds the conjugate color: a valence quark leaves its
+diquark, a gluon leaves a quark and a diquark (the quark takes a share z ~ Beta(1, 3) of
+the remnant momentum), a sea quark or antiquark leaves the intact proton plus its
+partner (share z). Every tag then joins one color end to one anticolor end, so the
+event becomes a set of strings: mesons (quark and antiquark) and baryons (quark and
+diquark). An outgoing gluon is a kink: a quark and an antiquark at one point, each with
+half the gluon's momentum, bonded (section 9.2), the end of one string and the start of
+the next. All of these are real sim quarks; each string gets its 4-momentum exactly
+(`set_motion`) and the sim's string breaking makes the jets' hadrons. Energy and momentum
+are exact (checked per event to 0.01 MeV). Collisions look the same from every angle
+about the beam, so by default (`jetPlane`) the event is turned about the beam until the
+jets lie in the screen plane, where the box is widest (26 fm deep against 90 fm high).
+There is no final-state shower on the jets yet, so they are Lund-string jets: hadrons
+along the string from each jet parton to the remnant it is joined to.
+
+![pp jets](docs/model/pp_jets.png)
+*A g g → g g scatter at √s = 900 GeV with p⊥ = 15.5 GeV, 32 fm/c after the collision
+(`ppProc` = QCD jets, `jetPt` = 15). The fast hadrons lie on a light shell; the two jets
+point up-left and down-right, the remnants go left and right along the beam, and the
+strings between them fill the angles in between.*
+
+There are **no multiparton interactions** and no initial-state radiation in soft
+events. That is why high-energy pp multiplicity falls behind data (section 18): at
+900 GeV the central plateau is too low. Soft events at 500 GeV (297 events,
+`cargo run --release --example pp_shape -- 1 500 25 <seed>`): charged ⟨p⊥⟩ 0.53 GeV (data
+about 0.43), 2% of charged hadrons above 2 GeV and 0.1% above 5 GeV.
 
 ### 15.5 Custom beams
 
@@ -1208,7 +1244,7 @@ kaon mixing (section 13.7).
 | W → hadrons | 67.5% | 67.4% |
 | e⁺e⁻ charged tracks at 10, 30, 91 GeV (shower on) | 6.6, 10.5, 16.5 | about 8, 13, 21 |
 | Z: η, ω, η′, baryons + antibaryons per u ū event | 0.4, 0.6, 0.07, 1.2 | 1.0, 1.0, 0.15, about 2 |
-| pp charged multiplicity at 18.8, 62, 200, 500 GeV, 1 TeV | 6.9, 10.6, 15.5, 18.1, 18.1 | 7.7, 12.5, 21, 29, 35 (ISR, UA5 NSD) |
+| pp charged multiplicity (UA5 NSD trigger) at 53, 200, 546, 900 GeV | 10.9, 21.4, 28.4, 30.9 | 11.6, 21.4, 29.4, 35.6 (UA5) |
 | pp charged ⟨p⊥⟩ at 500 GeV | 0.53 GeV | about 0.43 GeV (UA5, CDF) |
 | J/ψ → ggg charged multiplicity | 3.5 | 3.9 |
 | K_L semileptonic charge asymmetry | 3.23 × 10⁻³ | 3.32 × 10⁻³ |
@@ -1229,10 +1265,12 @@ published data: UA5 charged multiplicity and dN/dη at 53–900 GeV, CDF dN/dη 
 630 GeV, ALICE dN/dη at 900 GeV, UA1 p⊥ spectra and ⟨p⊥⟩ against N_ch, and the PDG Z
 multiplicity. Reference numbers (`data/validation/reference.json`) come from the
 Rivet reference files and the PDG. The report with χ² per observable and plots is
-`docs/validation/README.md`. Main findings now: pp multiplicity is 10–18% low and
-the deficit sits at central η (no jets or multiparton interactions); the forward
-region is about right; p⊥ spectra match to about 2 GeV; at 900 GeV, ⟨p⊥⟩ rises too
-steeply with N_ch. CI runs a short version (`--quick --check`) against
+`docs/validation/README.md`. Main findings now: pp multiplicity matches UA5 within 5%
+up to 546 GeV and is 13% low at 900 GeV, where the deficit sits at central η (no
+multiparton interactions); p⊥ spectra match to about 2 GeV; at 900 GeV, ⟨p⊥⟩ rises
+somewhat too steeply with N_ch. The Z gives 16.9 charged particles against 20.8. Events
+are generated one at a time (the next fires when the box is empty) and photons reaching
+the walls are recorded, so energy closes per event. CI runs a short version (`--quick --check`) against
 `data/validation/baseline.json` to catch unintended physics changes.
 
 ![dN/deta](docs/validation/dndeta.png)
@@ -1285,10 +1323,10 @@ Roughly in order of how much they matter for what the sim shows.
   sim's breaking matches Lund; the remaining shortfall is mostly in the shower (it stops
   at 0.5 GeV and merges pieces lighter than a meson) and in residual flips among slow
   hadrons. η, η′ and baryons come out at about half the LEP rates.
-- **pp lacks hard QCD and multiparton interactions**: no dijets, no transverse jets, no
-  diffraction. Soft events are a single color exchange, so high-energy pp is too
-  forward and its multiplicity falls further below data with √s (18.1 against 35 at
-  1 TeV). Initial-state radiation in pp only sets the boson's p_T; its gluons are not
+- **pp lacks multiparton interactions and diffraction**: a soft event is a single color
+  exchange, and a hard QCD scatter (jets) is at most one per collision, so the central
+  plateau at 900 GeV is too low (30.9 charged against 35.6). Jets have no final-state
+  shower yet. Initial-state radiation in pp only sets the boson's p_T; its gluons are not
   made. PDFs have a fixed scale and cross sections are LO × K.
 - **e⁺e⁻**: Born-level electroweak; no Bhabha; WW and ZZ from tables; bosons on their pole
   mass, decaying isotropically (no spin correlations); ISR recoil along the beam left out.

@@ -1,6 +1,6 @@
 //! Event dump of collider events, for event-shape checks (tools/validate).
 //!
-//! cargo run --release --example pp_shape -- <mode 0 ee | 1 pp> <sqrt s GeV> <events> <seed> [ppHard]
+//! cargo run --release --example pp_shape -- <mode 0 ee | 1 pp> <sqrt s GeV> <events> <seed> [ppHard] [ppProc] [jetPt] [jets]
 //!
 //! stdout, one line per hadron that reaches the walls:
 //!   H <event> <name> <3 x charge> <tracks> <E> <px> <py> <pz> <m>      (MeV; beams along x)
@@ -16,11 +16,21 @@ fn main() {
     let nev = arg(3, 20.0) as usize;
     let seed = arg(4, 1.0) as u64;
     let hard = arg(5, 0.0);
-    let (mut e, _) = Engine::load_with("collider", 3.0, Some(seed), &[("colMode", mode), ("colE", rs), ("colAuto", 1.0), ("ppHard", hard)]);
+    let (mut e, _) = Engine::load_with(
+        "collider",
+        3.0,
+        Some(seed),
+        &[("colMode", mode), ("colE", rs), ("colAuto", 0.0), ("ppHard", hard), ("ppProc", arg(6, 0.0)), ("jetPt", arg(7, 5.0)),
+          ("jets", arg(8, 1.0))],
+    );
     e.col.rec_on = true;
     let dt = data().sim.dt;
     let (e0, pu) = (hepmation_core::units::E0_MEV, hepmation_core::units::P0_MEV);
-    let mut fired = e.col.last_fire;
+    // Events are fired one at a time: the next only once the box is empty
+    // (or after T_MAX, when what is left is cleared and counted on stderr),
+    // so no products of one event are counted in the next.
+    const T_MAX: f64 = 2000.0;
+    let mut t_fire = f64::NEG_INFINITY;
     let mut ev_i = 0usize;
     let mut last_t: Option<f64> = None;
     // the event being logged: (index, hadronic, tracks, text)
@@ -28,12 +38,29 @@ fn main() {
     let print_ev = |c: &(usize, bool, f64, String)| println!("E {} {} {:.4} {}", c.0, c.1 as i32, c.2, c.3.replace('\n', " | "));
     let mut steps = 0usize;
     loop {
+        let empty = e.w.n == 0 && e.w.lep.n == 0 && e.w.ph.n == 0 && !e.col.busy();
+        if empty || e.w.t - t_fire > T_MAX {
+            if !empty {
+                eprintln!("event {ev_i}: cleared {} quarks, {} leptons, {} photons after {T_MAX} time units", e.w.n, e.w.lep.n, e.w.ph.n);
+                e.col_op(|_, c| {
+                    while c.s.n > 0 {
+                        c.remove(c.s.n - 1);
+                    }
+                    c.lep.n = 0;
+                    c.ph.n = 0;
+                    c.bonds.clear();
+                });
+            }
+            if ev_i >= nev {
+                break;
+            }
+            if e.col_op(|col, c| col.fire(c)) {
+                ev_i += 1;
+                t_fire = e.w.t;
+            }
+        }
         e.step(dt);
         steps += 1;
-        if e.col.last_fire != fired {
-            fired = e.col.last_fire;
-            ev_i += 1;
-        }
         if let Some(b) = e.col.events.back() {
             if last_t != Some(b.t) {
                 if let Some(c) = cur.take() {
@@ -49,14 +76,11 @@ fn main() {
         for r in e.col.rec.drain(..) {
             println!("H {} {} {} {:.3} {:.2} {:.2} {:.2} {:.2} {:.2}", lab, r.0.replace(' ', "_"), r.1, r.2, (r.3 + r.7) * e0, r.4 * pu, r.5 * pu, r.6 * pu, r.7 * e0);
         }
-        // stop once the event after the last wanted one is fired (the last is complete)
-        if ev_i > nev || steps > 50_000_000 {
+        if steps > 50_000_000 {
             break;
         }
     }
     if let Some(c) = cur {
-        if c.0 <= nev {
-            print_ev(&c);
-        }
+        print_ev(&c);
     }
 }

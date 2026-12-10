@@ -2218,6 +2218,13 @@ impl Collider {
                 if has_ev {
                     inc(&mut self.events.back_mut().unwrap().det, "γ", nout as i64);
                 }
+                if self.rec_on {
+                    for k in (0..m).filter(|&k| !keep[k]) {
+                        let (px, py, pz) = (c.ph.px[k], c.ph.py[k], c.ph.pz[k]);
+                        let en = (px * px + py * py + pz * pz).sqrt() * hepmation_core::units::P0_MEV / E0_MEV;
+                        self.rec.push(("γ".to_string(), 0, 0.0, en, px, py, pz, 0.0));
+                    }
+                }
                 let mut w_ = 0;
                 for k in 0..m {
                     if keep[k] {

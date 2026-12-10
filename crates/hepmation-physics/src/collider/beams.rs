@@ -6,6 +6,7 @@
 use super::col::{boson_m, inc, Boson, Collider, Cust, Obj, ObjKind, Pp, FL_TXT, HOLD, R_AIM, R_X};
 use super::ctx::Ctx;
 use super::hard::{self, Parton};
+use super::jets;
 use super::lund::{res_items, SIM_PP, W_SOFT};
 use super::shower::rand_perp;
 use super::xsec::{self, ISR_KT};
@@ -343,8 +344,20 @@ impl Collider {
     pub fn pp_interact(&mut self, c: &mut Ctx, a: &[usize], b: &[usize], e: f64, bimp: f64, hard_ok: bool, lab: &str) {
         let rx = R_X * self.lumi_r(c);
         let mut hard = None;
+        let jet_pt = c.p.jet_pt.max(1.0);
         if hard_ok && bimp < rx && c.np.random() < c.p.pp_hard {
-            hard = self.hard_pp(c, a, b, e);
+            hard = if c.p.pp_proc as i64 == 5 {
+                self.jet_pp(c, a, b, e, jet_pt).map(|t| ("jets", t))
+            } else {
+                self.hard_pp(c, a, b, e)
+            };
+        }
+        // QCD jets at their real rate: σ(p⊥ > jetPt) / σ_inel of the collisions
+        if hard.is_none() && hard_ok && bimp < rx && c.p.jets > 0.5 {
+            let f = jets::sigma(e, jet_pt) / hard::sigma_inel(e);
+            if f > 0.0 && c.np.random() < f {
+                hard = self.jet_pp(c, a, b, e, jet_pt).map(|t| ("jets", t));
+            }
         }
         let eg = fmt_g(e, 3);
         if let Some((kind, text)) = hard {

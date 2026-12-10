@@ -13,7 +13,8 @@ const SCANS: [(&str, f64, f64, usize); 8] = [
     ("Υ", 9.43, 9.49, 121), ("Υ(1–4S)", 9.4, 10.65, 501), ("Z", 86.0, 96.0, 201), ("10–200", 10.0, 200.0, 381),
 ];
 /// pp hard processes: (ppProc code, label, √s it needs to be common enough)
-const PP_PROC: [(i64, &str, f64); 5] = [(0, "All, by σ", 0.0), (1, "W", 500.0), (2, "Z", 500.0), (3, "H", 1000.0), (4, "tt̄", 1000.0)];
+const PP_PROC: [(i64, &str, f64); 6] =
+    [(5, "QCD jets", 0.0), (0, "W, Z, H, tt̄ by σ", 0.0), (1, "W", 500.0), (2, "Z", 500.0), (3, "H", 1000.0), (4, "tt̄", 1000.0)];
 /// √s each mode starts at
 const MODE_E: [f64; 3] = [3.0, 10.0, 125.25];
 
@@ -140,6 +141,7 @@ pub fn panel(ui: &mut egui::Ui, e: &mut Engine, picker: &mut crate::res_picker::
                     }
                 }
             });
+            jet_controls(ui, e);
         }
         _ => {
             ui.label(RichText::new("Beams (A flies right, B left)").strong());
@@ -168,4 +170,34 @@ pub fn panel(ui: &mut egui::Ui, e: &mut Engine, picker: &mut crate::res_picker::
     ui.separator();
     slider(ui, e, "shower");
     slider(ui, e, "lundWarn");
+}
+
+/// QCD jets: p⊥ min, jets at their real rate in every collision, and the
+/// viewing angle about the beam.
+fn jet_controls(ui: &mut egui::Ui, e: &mut Engine) {
+    ui.label(RichText::new("QCD jets").strong());
+    let mut pt = e.w.p.get("jetPt", 5.0);
+    ui.horizontal(|ui| {
+        ui.label("Jet p⊥ min (GeV)").on_hover_text(
+            "Smallest transverse momentum of the two outgoing partons of a hard QCD scattering \
+             (q q, q g, g g → two jets). Used by the QCD jets trigger above and by jets at their real rate",
+        );
+    });
+    if ui.add(egui::Slider::new(&mut pt, 2.0..=100.0).logarithmic(true)).changed() {
+        e.w.p.set("jetPt", pt);
+    }
+    let mut real = e.w.p.get("jets", 1.0) > 0.5;
+    if ui.checkbox(&mut real, "Jets at their real rate").on_hover_text(
+        "Every colliding proton pair scatters hard with probability σ(jets, p⊥ > min) / σ(inelastic), \
+         as in real collisions (a few percent at 900 GeV for 5 GeV jets)",
+    ).changed() {
+        e.w.p.set("jets", if real { 1.0 } else { 0.0 });
+    }
+    let mut plane = e.w.p.get("jetPlane", 1.0) > 0.5;
+    if ui.checkbox(&mut plane, "Turn jets into the screen plane").on_hover_text(
+        "Collisions look the same from every angle about the beam, so the event is turned about the beam \
+         until the jets lie in the screen plane, where the box is widest. Off: the azimuth is random",
+    ).changed() {
+        e.w.p.set("jetPlane", if plane { 1.0 } else { 0.0 });
+    }
 }

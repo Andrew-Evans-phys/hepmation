@@ -33,7 +33,9 @@ def build():
 
 def run_one(args):
     mode, rs, n, seed = args
-    r = subprocess.run([EXE, str(mode), str(rs), str(n), str(seed)], capture_output=True, text=True, check=True)
+    # PP_SHAPE_ARGS: extra pp_shape arguments (ppHard ppProc jetPt jets) for studies
+    extra = os.environ.get('PP_SHAPE_ARGS', '').split()
+    r = subprocess.run([EXE, str(mode), str(rs), str(n), str(seed)] + extra, capture_output=True, text=True, check=True)
     return r.stdout
 
 
