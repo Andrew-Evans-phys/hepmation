@@ -173,6 +173,10 @@ pub struct Collider {
     pub loops_made: i64,
     pub chains: Vec<(Vec<i64>, bool)>,
     pub next_boson: u64,
+    /// Diagnostics (off unless rec_on): each hadron at the walls as (name, 3 x charge,
+    /// tracks, kinetic energy E0, px, py, pz in momentum units, mass E0).
+    pub rec: Vec<(String, i64, f64, f64, f64, f64, f64, f64)>,
+    pub rec_on: bool,
 }
 
 pub fn inc(c: &mut Vec<(String, i64)>, k: &str, v: i64) {
@@ -2147,6 +2151,13 @@ impl Collider {
                     inc(&mut ev.det, &nm, 1);
                     ev.nch += (q3 != 0) as i64;
                     ev.tracks += tracks(&nm, q3 != 0);
+                }
+                if self.rec_on {
+                    let nm = hadron_name(c, &ii);
+                    let (ek, px, py, pz) = c.motion_state(&ii);
+                    let m = c.species_mass(&ii);
+                    let tr = tracks(&nm, q3 != 0);
+                    self.rec.push((nm, q3, tr, ek, px, py, pz, m));
                 }
                 gone.extend(ii);
             }

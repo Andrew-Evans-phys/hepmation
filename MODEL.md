@@ -409,11 +409,22 @@ All breaking runs at `vacRate = 1`.
     pseudoscalar (π, K); a new baryon is a nucleon-like spin state where the spins allow.
   - **The hadron cut off.** One end, picked at random, takes its partner from the pair
     and leaves as a hadron in its ground state, on its mass shell, moving as a whole.
-    It gets a share z of the string's light-cone momentum along the string's axis (the
-    rest-frame direction from the other end to this one), drawn from Lund's symmetric
+    It gets a share z of the string's light-cone momentum along the string's axis,
+    drawn from Lund's symmetric
     function f(z) ∝ z⁻¹ (1 − z)^a exp(−b m_T²/z), a = 0.68, b = 0.98 GeV⁻² (Pythia's),
     and a transverse momentum from a Gaussian of 0.335 GeV per direction, which the
     rest of the string takes with the opposite sign.
+  - **The string's axis.** In the string's rest frame, the axis points from the other end
+    to the breaking end. A string is not always stretched to its energy: a collider
+    string just made is short (a few fm) while its ends carry hundreds of GeV of
+    momentum, a yo-yo early in its swing, and its spatial direction is set by where the
+    quarks happened to sit (the impact parameter, the proton's size), not by where its
+    energy flows. So the axis is the sum of two unit vectors, weighted by where the
+    energy is: the spatial direction (boosted to the rest frame) times the string
+    energy σL, plus the direction of the breaking end's momentum relative to the
+    others (rest frame, each quark counted with the constituent mass) times the rest
+    of the internal energy, M − E_ground − σL. A slow, stretched string breaks along
+    its length; a fast, short one along its momentum flow (`strings.rs string_axis`).
   - **The rest of the string** stays a hadron of the sim: its old end and the other
     member of the pair, placed back at their ground-state distance with the string's
     remaining invariant mass in their motion along the axis. It stretches again and
@@ -432,8 +443,8 @@ All breaking runs at `vacRate = 1`.
   same area-law rate. The vacuum pair (u ū, d d̄ or s s̄, 1 : 1 : 0.217, with Gaussian
   p⊥) cuts off a meson at the leg's end: the leg's quark and the new antiparticle, in
   the ground state (a vector with probability `P_VEC`), on its mass shell, with Lund's
-  fraction z of the baryon's light-cone momentum along the leg (in the baryon's own
-  frame). The new particle of the leg's kind takes its place in the baryon, at the
+  fraction z of the baryon's light-cone momentum along the leg's axis (in the baryon's
+  own frame; the axis mixes the leg's direction and its quark's momentum, as above). The new particle of the leg's kind takes its place in the baryon, at the
   corner of a ground-size triangle with the other two (a nucleon rather than a Δ where
   the spins allow), and the baryon stays a string of the sim with its remaining
   invariant mass in its motion along the leg. A baryon lighter than its two hadrons plus
@@ -563,11 +574,15 @@ antinucleus exchanges pions).
 - **Δ → N π** at `piRate`: a two-body decay in the Δ's rest frame (227 MeV/c for a Δ at
   its pole mass, more if it is excited), in a random 3D direction, boosted to the lab, so
   the nucleon and pion share the Δ's energy and momentum exactly even when the Δ is a
-  TeV-scale collider remnant. The nucleon keeps the Δ's positional excitation; the rest,
+  fast collider hadron. The nucleon keeps the Δ's positional excitation; the rest,
   the Δ's internal quark motion included, goes into the decay, and the nucleon leaves
   moving as a whole. The pion is made as one hadron, its q q̄ at the pion's ground-state
   separation (0.62 fm). Δ⁺ → p π⁰ (2/3) or n π⁺ (1/3), and likewise for Δ⁰. The pion
-  needs two new particles, so with the box at `maxN` a Δ waits.
+  needs two new particles, so with the box at `maxN` a Δ waits. A Δ-like state (three
+  quarks with the Δ's spins and flavors) heavier than 2 GeV (`DELTA_MAX_MEV`, a guess
+  near the end of the measured N* and Δ* resonances) does not decay this way: it is a
+  stretched string, such as the remnant of a pp collision, and breaks by the string
+  rules of section 8.
 - **π⁰ → γγ** at `gamRate = 0.03`, back to back in the pion frame, then boosted. The
   photons carry the pion's whole energy and momentum with its real mass (M U, section
   3). A u ū or d d̄ pair still stretched more than 30 MeV above the π⁰ mass is not yet a
@@ -1224,11 +1239,12 @@ three modes: e⁺e⁻ beams, pp beams and custom beams.
     the other proton's quark flying away on the other. The energy the exchange changes is
     paid from the six quarks' motion (or the exchange is undone), and the strings break
     by the sim's own rules (section 8; baryon legs break by Lund's rules too), so there
-    are no pre-hadrons. Charged tracks per interacting collision (a third of them pass
-    through with 2 tracks): 9.8 at 60 GeV (20 events; about 14 in the ones that break up;
-    ISR about 12 to 13), 19.5 ± 1.2 at 500 GeV (80 events; 22% pass through with 2
-    tracks, 24.6 in the rest) and 18.5 at 1 TeV (8 events, before the flip and detector
-    changes of section 6 and above; UA5 about 29 and 35, non-single-diffractive). There are no multiple parton interactions, so the shortfall grows with
+    are no pre-hadrons. Charged tracks per interacting collision (`cargo run
+    --release --example pp_shape`): 10.6 ± 0.5
+    at 62 GeV (99 events; ISR about 12 to 13), 18.1 ± 0.6 at 500 GeV (297 events; 10% pass
+    through with 2 tracks, 19.8 in the rest) and 18.1 ± 1.6 at 1 TeV (59 events; UA5 about
+    29 and 35, non-single-diffractive). Charged p⊥: mean 0.53 GeV at 500 GeV (real about
+    0.43), 2% above 2 GeV, 0.1% above 5 GeV; dN/dη at η = 0 is about 1.5 (UA5: 3.0). There are no multiple parton interactions, so the shortfall grows with
     energy.
   - **Fallback** (the sim exchange cannot be paid for, both strings heavier than
     `W_SOFT`, 3 GeV): Lund, with the warning. Each struck quark takes a momentum fraction
