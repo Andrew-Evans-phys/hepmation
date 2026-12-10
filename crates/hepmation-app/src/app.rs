@@ -14,6 +14,40 @@ use hepmation_render::wgpu;
 use std::time::Instant;
 
 const ZOOM_MAX: f64 = 12.0;
+/// Speed 1 = a step of 0.3 × DT (the old "Time speed" 0.3)
+pub const SPEED_UNIT: f64 = 0.3;
+pub const SPEED_MIN: f64 = 0.01;
+/// the old slider's top (time speed 1.0)
+pub const SPEED_MAX: f64 = 1.0 / SPEED_UNIT;
+/// temperature the Cool down button ramps to
+const COOL_T: f64 = 0.04;
+const MUTED: Color32 = Color32::from_rgb(154, 157, 179);
+
+/// The three workspaces: the sandbox scenes, the collider, the scene Studio.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Sandbox,
+    Collider,
+    Studio,
+}
+
+/// The world of the page not on screen (Sandbox or Collider), kept running
+/// state and all, so switching back resumes it.
+struct Stash {
+    e: Engine,
+    preset: String,
+    cool: Option<f64>,
+    zoom: f64,
+    cam: (f64, f64),
+    box_mult: f64,
+}
+
+/// What Reset keeps: every slider and rule switch, and the collider's setup.
+fn kept_keys() -> Vec<String> {
+    data().sliders.iter().map(|s| s.0.clone()).filter(|k| k != "D")
+        .chain(["flavor", "strings", "thermo", "colMode", "colAuto", "ppProc", "colA", "colB"].into_iter().map(String::from))
+        .collect()
+}
 const PANEL_W: f32 = 340.0;
 const PLOTS_H: f32 = 176.0;
 
@@ -50,7 +84,8 @@ pub struct HepApp {
     cool: Option<f64>,
     running: bool,
     substeps: usize,
-    timescale: f64,
+    /// sim speed; the step is SPEED_UNIT × speed × DT
+    speed: f64,
     view: View,
     box_mult: f64,
     gpu: Option<Gpu>,
@@ -73,8 +108,12 @@ pub struct HepApp {
     stage_size: (u32, u32),
     last_fps: (Instant, u64, f64),
     studio: crate::studio::Studio,
-    page_studio: bool,
+    page: Page,
+    /// the page Studio was opened from
+    back: Page,
     was_running: bool,
+    last_sandbox: String,
+    stash: Option<Stash>,
 }
 
 impl HepApp {
@@ -96,20 +135,24 @@ impl HepApp {
         cc.egui_ctx.set_fonts(fonts);
         let gpu = cc.wgpu_render_state.as_ref().map(|rs| Gpu::new(rs.device.clone(), rs.queue.clone()));
         let preset = if data().presets.iter().any(|p| p.0 == preset) { preset } else { "soup" };
+        let page = if preset == "collider" { Page::Collider } else { Page::Sandbox };
         let (e, cool) = Engine::load(preset, 1.0, None);
         let mut studio = crate::studio::Studio::new(st.python_cmd(), &st.last_file);
         studio.media_dir = st.media_dir.clone();
         let mut app = HepApp {
             studio,
-            page_studio: false,
+            page,
+            back: page,
             was_running: true,
+            last_sandbox: if preset == "collider" { "soup".into() } else { preset.to_string() },
+            stash: None,
             e,
             preset: preset.to_string(),
             scale: st.scale.clamp(0.25, 16.0),
             cool,
             running: true,
             substeps: st.substeps.clamp(1, 60),
-            timescale: st.speed.clamp(0.02, 1.0),
+            speed: st.speed.clamp(SPEED_MIN, SPEED_MAX),
             view: View::new(1100, 700),
             box_mult: 1.0,
             gpu,
@@ -157,6 +200,9 @@ impl HepApp {
         self.cool = cool;
         let keep = same && old == (w, h);
         self.preset = name.to_string();
+        if name != "collider" {
+            self.last_sandbox = name.to_string();
+        }
         self.box_mult = b;
         if !keep {
             self.view.zoom = 1.0;
@@ -167,6 +213,80 @@ impl HepApp {
             }
         }
         self.plots.clear();
+    }
+
+    /// Reset: the scene's particles start over; the settings stay (every
+    /// slider, rule switch and collider setting). A scene that cools from a
+    /// hot start (plasma) starts hot again.
+    fn reset(&mut self) {
+        let old = self.e.w.p.clone();
+        let p = self.preset.clone();
+        self.load(&p);
+        let cools = self.cool.is_some();
+        for k in kept_keys() {
+            if cools && k == "T" {
+                continue;
+            }
+            if let Some(v) = old.0.get(&k) {
+                self.e.w.p.set(&k, *v);
+            }
+        }
+    }
+
+    fn timescale(&self) -> f64 {
+        SPEED_UNIT * self.speed
+    }
+
+    /// Switch workspace. Sandbox and Collider each keep their own world, so
+    /// going back resumes where it was.
+    fn set_page(&mut self, to: Page) {
+        if to == self.page {
+            return;
+        }
+        if to == Page::Studio {
+            self.back = self.page;
+            self.page = to;
+            self.was_running = self.running;
+            self.running = false;
+            self.studio.warm();
+            return;
+        }
+        if self.page == Page::Studio {
+            self.running = self.was_running;
+            if to == self.back {
+                self.page = to;
+                return;
+            }
+        }
+        self.page = to;
+        let want = if to == Page::Collider { "collider".to_string() } else { self.last_sandbox.clone() };
+        if self.preset == want {
+            return;
+        }
+        let here = Stash {
+            e: std::mem::replace(&mut self.e, Engine::load("blank", 0.0, Some(0)).0),
+            preset: self.preset.clone(),
+            cool: self.cool,
+            zoom: self.view.zoom,
+            cam: self.view.cam,
+            box_mult: self.box_mult,
+        };
+        match self.stash.replace(here) {
+            Some(s) if s.preset == want => {
+                self.e = s.e;
+                self.preset = s.preset;
+                self.cool = s.cool;
+                self.view.zoom = s.zoom;
+                self.view.cam = s.cam;
+                self.box_mult = s.box_mult;
+                self.plots.clear();
+                // the stage may have changed shape while it was away
+                let (sw, sh) = self.stage_size;
+                let nh = (self.e.w.p.at("W") * sh as f64 / sw as f64).round_ties_even();
+                rescale_height(&mut self.e, nh);
+            }
+            _ => self.load(&want),
+        }
     }
 
     fn world_scale(&self) -> f64 {
@@ -195,7 +315,8 @@ impl HepApp {
     }
 
     fn tick(&mut self, n: usize) {
-        let dt = data().sim.dt * self.timescale;
+        let ts = self.timescale();
+        let dt = data().sim.dt * ts;
         let t0 = Instant::now();
         let mut done = 0;
         for _ in 0..n {
@@ -207,7 +328,7 @@ impl HepApp {
             done += 1;
             if let Some(c) = self.cool {
                 let t = self.e.w.p.at("T");
-                let nt = c.max(t * 0.9985f64.powf(self.timescale));
+                let nt = c.max(t * 0.9985f64.powf(ts));
                 self.e.w.p.set("T", nt);
                 if nt <= c + 1e-4 {
                     self.cool = None;
@@ -285,16 +406,10 @@ impl HepApp {
                 self.view.cam = (0.0, 0.0);
             }
             if i.key_pressed(Key::OpenBracket) {
-                self.timescale = (self.timescale / 1.25).max(0.02);
+                self.speed = (self.speed / 1.25).max(SPEED_MIN);
             }
             if i.key_pressed(Key::CloseBracket) {
-                self.timescale = (self.timescale * 1.25).min(1.0);
-            }
-            if i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals) {
-                self.substeps = (self.substeps + 1).min(60);
-            }
-            if i.key_pressed(Key::Minus) {
-                self.substeps = self.substeps.saturating_sub(1).max(1);
+                self.speed = (self.speed * 1.25).min(SPEED_MAX);
             }
         });
         let mut toggles = Vec::new();
@@ -311,13 +426,14 @@ impl HepApp {
             if i.key_pressed(Key::S) {
                 toggles.push("step");
             }
+            if i.key_pressed(Key::Enter) {
+                toggles.push("fire");
+            }
         });
         for t in toggles {
             match t {
-                "reset" => {
-                    let p = self.preset.clone();
-                    self.load(&p);
-                }
+                "reset" => self.reset(),
+                "fire" => crate::collider_ui::fire(&mut self.e),
                 "step" => {
                     self.running = false;
                     self.tick(1);
@@ -356,15 +472,23 @@ impl HepApp {
                         }
                     });
                 ui.end_row();
-                ui.label("Time speed at start");
-                changed |= ui.add(egui::Slider::new(&mut st.speed, 0.02..=1.0).fixed_decimals(2)).changed();
-                ui.end_row();
-                ui.label("Steps per frame");
-                changed |= ui.add(egui::Slider::new(&mut st.substeps, 1..=60)).changed();
+                ui.label("Speed at start");
+                changed |= ui.add(egui::Slider::new(&mut st.speed, SPEED_MIN..=SPEED_MAX).logarithmic(true).max_decimals(2)).changed();
                 ui.end_row();
                 ui.label("Particle scale").on_hover_text("Every scene's particle count (and box area) times this; applies on the next scene load.");
                 changed |= ui.add(egui::Slider::new(&mut st.scale, 0.25..=16.0).logarithmic(true)).changed();
                 ui.end_row();
+            });
+            egui::CollapsingHeader::new("Advanced").default_open(false).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Steps per frame").on_hover_text(
+                        "Sim steps run each frame (default 1). Each step's size is set by Speed; more steps per frame \
+                         make the sim run faster without making the steps coarser, if the computer keeps up.");
+                    if ui.add(egui::Slider::new(&mut self.substeps, 1..=60)).changed() {
+                        st.substeps = self.substeps;
+                        changed = true;
+                    }
+                });
             });
             ui.separator();
             ui.horizontal(|ui| {
@@ -442,15 +566,12 @@ impl HepApp {
             if ui.button("Settings").clicked() {
                 self.settings_open = !self.settings_open;
             }
-            if ui.button("Reset").clicked() {
-                let p = self.preset.clone();
-                self.load(&p);
+            if ui.button("Reset").on_hover_text("Start the scene's particles over; your settings stay (R)").clicked() {
+                self.reset();
             }
             ui.separator();
-            ui.label("Time speed");
-            ui.add(egui::Slider::new(&mut self.timescale, 0.02..=1.0).fixed_decimals(2));
-            ui.label("Steps per frame");
-            ui.add(egui::Slider::new(&mut self.substeps, 1..=60));
+            ui.label("Speed").on_hover_text("Simulated time per frame ([ and ] keys). 1 is the old time speed 0.3.");
+            ui.add(egui::Slider::new(&mut self.speed, SPEED_MIN..=SPEED_MAX).logarithmic(true).max_decimals(2).suffix("×"));
             ui.separator();
             let t_fm = self.e.w.t * 0.4;
             let fps = self.last_fps.2;
@@ -458,25 +579,23 @@ impl HepApp {
                                            self.e.w.n, self.step_ms, self.draw_ms)).color(Color32::from_rgb(154, 157, 179)));
             if self.behind {
                 ui.label(RichText::new("slowed: physics over the frame budget").color(Color32::from_rgb(255, 179, 71)))
-                    .on_hover_text("Each frame runs at most 35 ms of physics so the window stays responsive; lower Steps per frame to run at the set time speed.");
+                    .on_hover_text("Each frame runs at most 35 ms of physics so the window stays responsive; lower Steps per frame (Settings, Advanced) to run at the set speed.");
             }
         });
     }
 
-    /// Live / Studio tabs. Studio pauses the live sim and starts a Python
-    /// worker in the background so the first Run is quick.
+    /// Sandbox / Collider / Studio tabs (Ctrl+1/2/3). Studio pauses the
+    /// live sim and starts a Python worker in the background so the first
+    /// Run is quick.
     fn page_switch(&mut self, ui: &mut egui::Ui) {
-        let live = ui.selectable_label(!self.page_studio, RichText::new("Live").size(16.0));
-        let studio = ui.selectable_label(self.page_studio, RichText::new("Studio").size(16.0));
-        if studio.clicked() && !self.page_studio {
-            self.page_studio = true;
-            self.was_running = self.running;
-            self.running = false;
-            self.studio.warm();
+        let mut to = None;
+        for (p, label) in [(Page::Sandbox, "Sandbox"), (Page::Collider, "Collider"), (Page::Studio, "Studio")] {
+            if ui.selectable_label(self.page == p, RichText::new(label).size(16.0)).clicked() {
+                to = Some(p);
+            }
         }
-        if live.clicked() && self.page_studio {
-            self.page_studio = false;
-            self.running = self.was_running;
+        if let Some(p) = to {
+            self.set_page(p);
         }
     }
 
@@ -484,7 +603,7 @@ impl HepApp {
         egui::ScrollArea::vertical().show(ui, |ui| {
             egui::CollapsingHeader::new("Scenes").default_open(true).show(ui, |ui| {
                 let mut pick = None;
-                for (name, desc) in &data().presets {
+                for (name, desc) in data().presets.iter().filter(|p| p.0 != "collider") {
                     let on = *name == self.preset;
                     if ui.selectable_label(on, desc).clicked() {
                         pick = Some(name.clone());
@@ -494,17 +613,8 @@ impl HepApp {
                     self.load(&p);
                 }
             });
-            egui::CollapsingHeader::new("Display").default_open(false).show(ui, |ui| {
-                egui::Grid::new("show").num_columns(3).show(ui, |ui| {
-                    let items = toggles(&mut self.view.show, &mut self.hud);
-                    for (i, (_, label, b)) in items.into_iter().enumerate() {
-                        ui.checkbox(b, label);
-                        if i % 3 == 2 {
-                            ui.end_row();
-                        }
-                    }
-                });
-            });
+            egui::CollapsingHeader::new("Temperature").default_open(true).show(ui, |ui| self.temperature_ui(ui));
+            egui::CollapsingHeader::new("Display").default_open(false).show(ui, |ui| self.display_ui(ui));
             egui::CollapsingHeader::new("Add particles").default_open(true).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut self.anti, "Antimatter");
@@ -524,87 +634,78 @@ impl HepApp {
                     self.e.w.p.set("launchE", v);
                 }
             });
-            if self.e.w.p.get("collider", 0.0) > 0.5 {
-                egui::CollapsingHeader::new("Collider").default_open(true).show(ui, |ui| self.collider_ui(ui));
-            }
-            for (title, keys) in SECTIONS {
-                egui::CollapsingHeader::new(title).default_open(false).show(ui, |ui| {
-                    for key in keys {
-                        self.slider(ui, key);
-                    }
-                });
-            }
+            self.physics_sections(ui);
         });
     }
 
-    fn slider(&mut self, ui: &mut egui::Ui, key: &str) {
-        let Some(sp) = data().sliders.iter().find(|s| s.0 == key) else { return };
-        let (_, label, lo, hi, step, tip, guess) = sp;
-        let mut v = self.e.w.p.get(key, *lo);
-        let log = data().log_sliders.iter().any(|s| s == key);
-        ui.horizontal(|ui| {
-            ui.label(label.as_str()).on_hover_text(tip.as_str());
-            if *guess {
-                ui.label(RichText::new("guess").small().color(Color32::BLACK).background_color(Color32::from_rgb(255, 210, 63)));
-            }
-            if let Some((u, f)) = data().unit_of.get(key) {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(format!("{:.3} {u}", v * f)).color(Color32::from_rgb(154, 157, 179)));
-                });
-            }
+    /// The Collider tab's side panel.
+    fn collider_side(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            egui::CollapsingHeader::new("Collider").default_open(true).show(ui, |ui| {
+                crate::collider_ui::panel(ui, &mut self.e, &mut |ui, e, k| slider(ui, e, k));
+            });
+            egui::CollapsingHeader::new("Display").default_open(false).show(ui, |ui| self.display_ui(ui));
+            self.physics_sections(ui);
         });
-        let mut s = egui::Slider::new(&mut v, *lo..=*hi).show_value(true);
-        if log {
-            s = s.logarithmic(true);
-        } else if *step > 0.0 {
-            s = s.step_by(*step);
-        }
-        if ui.add(s).changed() {
-            self.e.w.p.set(key, v);
-        }
     }
 
-    fn collider_ui(&mut self, ui: &mut egui::Ui) {
-        let p = &mut self.e.w.p;
-        let mut mode = p.get("colMode", 0.0).round() as i64;
-        ui.horizontal(|ui| {
-            for (m, label) in [(0, "e⁺e⁻"), (1, "pp"), (2, "custom")] {
-                if ui.selectable_label(mode == m, label).clicked() {
-                    mode = m;
+    fn display_ui(&mut self, ui: &mut egui::Ui) {
+        egui::Grid::new("show").num_columns(3).show(ui, |ui| {
+            let items = toggles(&mut self.view.show, &mut self.hud);
+            for (i, (_, label, b)) in items.into_iter().enumerate() {
+                ui.checkbox(b, label);
+                if i % 3 == 2 {
+                    ui.end_row();
                 }
             }
         });
-        p.set("colMode", mode as f64);
-        let mut e = p.get("colE", 91.19);
-        let (lo, hi) = match mode {
-            0 => (0.3, 3000.0),
-            1 => (10.0, 14000.0),
-            _ => (0.3, 14000.0),
-        };
-        if ui.add(egui::Slider::new(&mut e, lo..=hi).logarithmic(true).text("√s GeV")).changed() {
-            p.set("colE", e);
+    }
+
+    fn physics_sections(&mut self, ui: &mut egui::Ui) {
+        for (title, keys) in SECTIONS {
+            egui::CollapsingHeader::new(title).default_open(false).show(ui, |ui| {
+                for key in keys {
+                    slider(ui, &mut self.e, key);
+                }
+            });
         }
-        let mut auto = p.get("colAuto", 0.0) > 0.5;
+    }
+
+    /// The Temperature section (qt/panels.py): the bath temperature, its
+    /// friction and range, the thermostat, and Cool down.
+    fn temperature_ui(&mut self, ui: &mut egui::Ui) {
+        let t0 = self.e.w.p.get("T", 0.0);
+        slider(ui, &mut self.e, "T");
+        if self.e.w.p.get("T", 0.0) != t0 {
+            // a hand on the dial stops the automatic cooling
+            self.cool = None;
+        }
+        let th = self.e.w.p.get("thermo", 0.0) as i64;
         ui.horizontal(|ui| {
-            if ui.button("Fire").clicked() {
-                self.e.col_op(|col, c| col.fire(c));
-            }
-            if ui.checkbox(&mut auto, "Auto").changed() {
-                self.e.w.p.set("colAuto", if auto { 1.0 } else { 0.0 });
+            ui.label("Thermostat");
+            for (k, name) in ["Langevin", "Pairwise", "Off"].into_iter().enumerate() {
+                if ui.selectable_label(th == k as i64, name).clicked() {
+                    self.e.w.p.set("thermo", k as f64);
+                }
             }
         });
-        let jumps: &[(&str, f64)] = if mode == 0 {
-            &[("ρ", 0.7753), ("φ", 1.0195), ("J/ψ", 3.0969), ("ψ(2S)", 3.6861), ("Υ", 9.4603), ("Z", 91.19), ("WW", 200.0),
-              ("ZH", 250.0), ("tt̄", 400.0)]
-        } else if mode == 1 {
-            &[("19 GeV", 19.4), ("62", 62.0), ("200", 200.0), ("630", 630.0), ("900", 900.0)]
-        } else {
-            &[("Z", 91.1876), ("H", 125.25)]
-        };
-        ui.horizontal_wrapped(|ui| {
-            for (label, v) in jumps {
-                if ui.button(*label).clicked() {
-                    self.e.w.p.set("colE", *v);
+        slider(ui, &mut self.e, "gamma");
+        if th == 1 {
+            slider(ui, &mut self.e, "rDPD");
+        }
+        ui.horizontal(|ui| {
+            let mev = data().unit_of.get("T").map_or(1.0, |u| u.1);
+            match self.cool {
+                Some(c) => {
+                    ui.label(RichText::new(format!("cooling to {:.0} MeV", c * mev)).color(MUTED));
+                    if ui.small_button("Stop").clicked() {
+                        self.cool = None;
+                    }
+                }
+                None => {
+                    if ui.button("Cool down").on_hover_text("Lower the temperature slowly to about 1 MeV").clicked() {
+                        self.cool = Some(COOL_T);
+                    }
                 }
             }
         });
@@ -733,6 +834,38 @@ impl HepApp {
 
 const KICK_GAIN: f64 = 0.04;
 
+/// One parameter slider (label, guess badge, value in physical units).
+pub fn slider(ui: &mut egui::Ui, e: &mut Engine, key: &str) {
+    let Some(sp) = data().sliders.iter().find(|s| s.0 == key) else { return };
+    let (_, label, lo, hi, step, tip, guess) = sp;
+    let mut v = e.w.p.get(key, *lo);
+    let log = data().log_sliders.iter().any(|s| s == key);
+    ui.horizontal(|ui| {
+        ui.label(label.as_str()).on_hover_text(tip.as_str());
+        if *guess {
+            ui.label(RichText::new("guess").small().color(Color32::BLACK).background_color(Color32::from_rgb(255, 210, 63)));
+        }
+        if let Some((u, f)) = data().unit_of.get(key) {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(format!("{:.3} {u}", v * f)).color(Color32::from_rgb(154, 157, 179)));
+            });
+        }
+    });
+    let mut s = egui::Slider::new(&mut v, *lo..=*hi).show_value(true);
+    if log {
+        s = s.logarithmic(true);
+    } else if *step > 0.0 {
+        s = s.step_by(*step);
+    }
+    // egui snaps a value that sits between steps and calls that a change;
+    // only a hand on the slider writes, so a cooling T is not frozen
+    let r = ui.add(s);
+    if r.changed() && (r.dragged() || r.clicked() || r.has_focus() || r.is_pointer_button_down_on()) {
+        e.w.p.set(key, v);
+    }
+}
+
+
 /// The display toggles: (settings key, label, value).
 fn toggles<'a>(sh: &'a mut Show, hd: &'a mut Hud) -> [(&'static str, &'static str, &'a mut bool); 20] {
     [
@@ -799,7 +932,16 @@ fn rescale_height(e: &mut Engine, new_h: f64) {
 impl eframe::App for HepApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.keys(&ctx);
+        let tab = ctx.input(|i| {
+            [(Key::Num1, Page::Sandbox), (Key::Num2, Page::Collider), (Key::Num3, Page::Studio)]
+                .into_iter().find(|(k, _)| i.modifiers.command && i.key_pressed(*k)).map(|(_, p)| p)
+        });
+        if let Some(p) = tab {
+            self.set_page(p);
+        }
+        if self.page != Page::Studio {
+            self.keys(&ctx);
+        }
         if self.running {
             self.tick(self.substeps);
         }
@@ -818,7 +960,7 @@ impl eframe::App for HepApp {
         if el > 0.5 {
             self.last_fps = (now, self.frame, (self.frame - self.last_fps.1) as f64 / el);
         }
-        if self.page_studio {
+        if self.page == Page::Studio {
             egui::Panel::top("top").show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("HEPmation").size(22.0).strong().color(Color32::WHITE));
@@ -837,7 +979,13 @@ impl eframe::App for HepApp {
         }
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
         self.settings_ui(&ctx);
-        egui::Panel::right("side").exact_size(PANEL_W).show(ui, |ui| self.side(ui));
+        egui::Panel::right("side").exact_size(PANEL_W).show(ui, |ui| {
+            if self.page == Page::Collider {
+                self.collider_side(ui)
+            } else {
+                self.side(ui)
+            }
+        });
         egui::Panel::bottom("plots").exact_size(PLOTS_H).show(ui, |ui| self.plots.ui(ui));
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.stage_ui(ui, frame));
         ctx.request_repaint();
