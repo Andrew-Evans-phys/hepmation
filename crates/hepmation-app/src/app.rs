@@ -63,6 +63,8 @@ pub struct HepApp {
     spawn: Option<&'static str>,
     anti: bool,
     press: Option<(egui::Pos2, (f64, f64))>,
+    kick: Option<(usize, f64, f64)>,
+    behind: bool,
     pan: Option<(egui::Pos2, (f64, f64))>,
     stage_size: (u32, u32),
     last_fps: (Instant, u64, f64),
@@ -108,6 +110,8 @@ impl HepApp {
             spawn: None,
             anti: false,
             press: None,
+            kick: None,
+            behind: false,
             pan: None,
             stage_size: (1100, 700),
             last_fps: (Instant::now(), 0, 0.0),
@@ -171,7 +175,14 @@ impl HepApp {
     fn tick(&mut self, n: usize) {
         let dt = data().sim.dt * self.timescale;
         let t0 = Instant::now();
+        let mut done = 0;
         for _ in 0..n {
+            // keep the window responsive: past the frame budget the sim runs
+            // slower instead of the UI stalling
+            if done > 0 && t0.elapsed().as_secs_f64() > PHYS_BUDGET {
+                break;
+            }
+            done += 1;
             if let Some(c) = self.cool {
                 let t = self.e.w.p.at("T");
                 let nt = c.max(t * 0.9985f64.powf(self.timescale));
@@ -182,8 +193,9 @@ impl HepApp {
             }
             self.e.step(dt);
         }
-        if n > 0 {
-            let ms = 1000.0 * t0.elapsed().as_secs_f64() / n as f64;
+        self.behind = done < n;
+        if done > 0 {
+            let ms = 1000.0 * t0.elapsed().as_secs_f64() / done as f64;
             self.step_ms = 0.9 * self.step_ms + 0.1 * ms;
         }
     }
@@ -226,6 +238,16 @@ impl HepApp {
         }
         let _ = &tg.fin;
         self.draw_ms = 0.9 * self.draw_ms + 0.1 * 1000.0 * t0.elapsed().as_secs_f64();
+    }
+
+    /// App.track_kick: follow the kicked quark (indices shift when others die).
+    fn track_kick(&mut self) -> Option<usize> {
+        let (i, kx, ky) = self.kick?;
+        let q = &self.e.w.q;
+        let i = if i < self.e.w.n && (q.x[i] - kx).powi(2) + (q.y[i] - ky).powi(2) < 100.0 { Some(i) } else {
+            nearest(&self.e, kx, ky, 100.0) };
+        self.kick = i.map(|i| (i, self.e.w.q.x[i], self.e.w.q.y[i]));
+        i
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
@@ -320,6 +342,10 @@ impl HepApp {
             let fps = self.last_fps.2;
             ui.label(RichText::new(format!("t = {t_fm:.1} fm/c   {} quarks   {fps:.0} fps   step {:.2} ms   draw {:.1} ms",
                                            self.e.w.n, self.step_ms, self.draw_ms)).color(Color32::from_rgb(154, 157, 179)));
+            if self.behind {
+                ui.label(RichText::new("slowed: physics over the frame budget").color(Color32::from_rgb(255, 179, 71)))
+                    .on_hover_text("Each frame runs at most 35 ms of physics so the window stays responsive; lower Steps per frame to run at the set time speed.");
+            }
         });
     }
 
@@ -505,6 +531,45 @@ impl HepApp {
         if resp.drag_stopped_by(PointerButton::Middle) {
             self.pan = None;
         }
+        // ctrl-click: remove the nearest quark
+        if resp.clicked_by(PointerButton::Primary) && ui.input(|i| i.modifiers.command) {
+            if let Some(p) = resp.interact_pointer_pos() {
+                let (px, py) = to_px(p);
+                let (x, y) = self.to_world(px, py);
+                if let Some(i) = nearest(&self.e, x, y, 400.0) {
+                    self.e.remove(i);
+                    self.e.classify();
+                }
+            }
+        }
+        // kick: right-drag, or left-drag with no particle picked (App.start_kick / release)
+        let kick_btn = if self.spawn.is_none() { [PointerButton::Secondary, PointerButton::Primary] } else {
+            [PointerButton::Secondary, PointerButton::Secondary] };
+        if kick_btn.iter().any(|&b| resp.drag_started_by(b)) {
+            if let Some(p) = resp.interact_pointer_pos() {
+                let (px, py) = to_px(p);
+                let (x, y) = self.to_world(px, py);
+                self.kick = nearest(&self.e, x, y, 625.0).map(|i| (i, self.e.w.q.x[i], self.e.w.q.y[i]));
+            }
+        }
+        let ki = self.track_kick();
+        self.view.kick = ki;
+        if kick_btn.iter().any(|&b| resp.drag_stopped_by(b)) {
+            if let Some(i) = ki {
+                let (mx, my) = self.view.mouse_w;
+                let (mut dvx, mut dvy) = ((mx - self.e.w.q.x[i]) * KICK_GAIN, (my - self.e.w.q.y[i]) * KICK_GAIN);
+                let v = dvx.hypot(dvy);
+                let vmax = self.e.w.p.at("vmax");
+                if v > vmax {
+                    dvx *= vmax / v;
+                    dvy *= vmax / v;
+                }
+                self.e.w.q.vx[i] += dvx;
+                self.e.w.q.vy[i] += dvy;
+            }
+            self.kick = None;
+            self.view.kick = None;
+        }
         if let Some(name) = self.spawn {
             if resp.drag_started_by(PointerButton::Primary) {
                 if let Some(p) = resp.interact_pointer_pos() {
@@ -530,7 +595,7 @@ impl HepApp {
                     self.view.aim = None;
                 }
             }
-            if resp.clicked_by(PointerButton::Primary) {
+            if resp.clicked_by(PointerButton::Primary) && !ui.input(|i| i.modifiers.command) {
                 if let Some(p) = resp.interact_pointer_pos() {
                     let (px, py) = to_px(p);
                     let (x, y) = self.to_world(px, py);
@@ -543,6 +608,23 @@ impl HepApp {
             ui.painter().image(tg.tex, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
         }
     }
+}
+
+const KICK_GAIN: f64 = 0.04;
+/// seconds of physics per frame before the sim slows down instead of the UI
+const PHYS_BUDGET: f64 = 0.035;
+
+/// Sim.nearest: the quark nearest (x, y) within sqrt(maxd2).
+fn nearest(e: &Engine, x: f64, y: f64, maxd2: f64) -> Option<usize> {
+    let q = &e.w.q;
+    let mut best: Option<(usize, f64)> = None;
+    for i in 0..e.w.n {
+        let d2 = (q.x[i] - x).powi(2) + (q.y[i] - y).powi(2);
+        if best.map_or(true, |b| d2 < b.1) {
+            best = Some((i, d2));
+        }
+    }
+    best.filter(|b| b.1 < maxd2).map(|b| b.0)
 }
 
 /// Sim.rescale_height on the native world.
