@@ -28,7 +28,8 @@ import numpy as np
 
 from . import _native as N
 
-STEPS_PER_SECOND = 360          # sim steps per second of video (the live app: 6 steps x 60 fps)
+STEPS_PER_SECOND = 360          # sim steps per second of video (6 steps x 60 fps, as v0.1.0's live app)
+SPEED_UNIT = 0.3                # speed 1 = a step of 0.3 x DT (the app's Speed; v0.1.0's time speed 0.3)
 FM = 10.0                       # world units per femtometer
 ZOOM_MAX = 40.0                 # camera zoom: 1 is the app's starting view
 
@@ -311,7 +312,7 @@ class Scene:
     preset = 'blank'        # a scenario name from the app
     seed = 0                # makes the take repeatable
     scale = 1.0             # box area multiplier (as the app's particle scale)
-    speed = 0.3             # simulation speed (the app's "Time speed" slider)
+    speed = 1.0             # simulation speed (the app's "Speed" slider; 1 = v0.1.0's time speed 0.3)
     show = {}               # display layers, e.g. dict(halos=False, letters=True)
     params = {}             # sim parameters to set after loading the preset
 
@@ -337,7 +338,7 @@ class Scene:
         self.app.show['hud'] = False
         for k, v in self.params.items():
             self.set(**{k: v})
-        self.app.timescale = self.speed
+        self.app.timescale = SPEED_UNIT * self.speed
 
     # ---- shortcuts ----
     @property
@@ -380,12 +381,12 @@ class Scene:
 
     def _set1(self, key, v):
         if key == 'speed':
-            self.app.timescale = float(v)
+            self.app.timescale = SPEED_UNIT * float(v)
         else:
             self.P[key] = float(v)
 
     def _get1(self, key):
-        return self.app.timescale if key == 'speed' else self.P.get(key, 0.0)
+        return self.app.timescale / SPEED_UNIT if key == 'speed' else self.P.get(key, 0.0)
 
     def set(self, **params):
         """Set sim parameters now (any slider key, e.g. T, gamma, sigmaS; and speed)."""

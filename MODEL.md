@@ -110,8 +110,9 @@ debris has room. Gas scenes (soup, mix, nucleons, plasma, atoms, positronium) ke
 base box, because their density is the point. The screen shows the box projected along
 its depth.
 
-**The time step.** The integrator step is dt = 0.5 × `Time speed` in sim time units; at
-the default speed 0.3 that is dt = 0.15 = 0.06 fm/c. Every stochastic rate in this
+**The time step.** The integrator step is dt = 0.15 × `Speed` in sim time units; at
+the default speed 1 that is dt = 0.15 = 0.06 fm/c (Speed runs from 0.01 to 3.3; the app
+takes one step per frame unless Settings › Advanced says more). Every stochastic rate in this
 document is per sim time unit and is applied as a probability rate × dt, so changing the
 speed changes only how fast the picture moves, not the physics. Some slower processes
 run on a coarser schedule (Appendix B).
