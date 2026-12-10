@@ -2340,6 +2340,13 @@ pub fn hadron_name(c: &Ctx, ii: &[usize]) -> String {
     }
     let sp = crate::collider::col::species();
     if ii.len() == 2 {
+        // a meson level made as one (weak::levels) goes by its own name
+        if let Some(d) = c.dec.as_ref() {
+            let key = c.s.uid[ii[0]].min(c.s.uid[ii[1]]);
+            if let Some(&lv) = d.t.tags.get(&key) {
+                return crate::weak::levels::LEVELS[lv].name.to_string();
+            }
+        }
         return sp.mesons[k as usize].name.clone();
     }
     let nm = &sp.baryons[k as usize].name;

@@ -827,6 +827,59 @@ hadron decay that energy allows follows from it. There is no hand-set decay tabl
   energy and internal motion) is above its lightest D D̄ (B B̄) pair does not annihilate
   like a J/ψ or Υ: it decays strongly by the channels its invariant mass opens, by phase
   space, at min(Σ rates, `piRate`).
+- **Meson levels** (`weak/levels.rs`). The species above know only flavors and spins;
+  an excited q q̄ is a stretched string. A level gives that string a quantum-mechanical
+  identity: n, L, S, J^PC, the PDG mass and width, and decay mechanisms chosen by its
+  quantum numbers. The levels: ω(782), η′(958), f₂(1270), f₂′(1525), f₀(1710);
+  χc0, χc1, hc, χc2 (1P), ηc(2S), ψ(2S), ψ(3770); χb0, χb1, hb, χb2 (1P), ηb(2S),
+  Υ(2S), Υ₂(1D), χb0, χb1, hb, χb2 (2P), Υ(3S), Υ(4S). Adding one is a table row.
+  - **Made as a real meson of the sim**: a quark and antiquark of the level's flavor
+    (u ū or d d̄ at random for isoscalars) with aligned spins for S = 1, bound, then
+    stretched about their center until the rest energy is the level's mass
+    (`stretch_to_mass`, bisection on the size). Collider e⁺e⁻ at ψ(2S), Υ(2S), Υ(3S) and
+    ω make one at the vertex; any level can be made at rest (picker, `make_level`).
+  - **Identity.** A level made as one carries a tag on its quarks (the smaller uid).
+    The tag is needed because the sim's invariant mass of a stretched c c̄ swings by
+    about ±150 MeV during each oscillation (string energy against relative motion with
+    hadron inertia), wider than the χcJ splittings. A tagged meson is skipped by string
+    breaking (section 8): it decays only by its own channels. A c c̄ or b b̄ formed some
+    other way (collisions, plasma) below open flavor is given the level of its flavor and
+    spin state nearest its invariant mass, if that mass is within 60 MeV of the first
+    excited level or above; otherwise it is the ground state (J/ψ, ηc, Υ, ηb), whose
+    decays are unchanged.
+  - **Mechanisms** (PDG branching fractions; the remainder goes to the annihilation
+    mode the quantum numbers allow):
+    - lepton pairs for 1⁻⁻ (one virtual photon);
+    - **radiative transitions** E1 (ψ(2S) → γ χcJ, χcJ → γ J/ψ, hc → γ ηc, Υ(3S) →
+      γ χbJ(2P), χbJ(2P) → γ Υ(2S), γ Υ, Υ₂(1D) → γ χbJ ...) and M1 (ψ(2S) → γ ηc):
+      a photon and the same quark pair with the lower level's spins, restretched to the
+      lower level's mass and tagged as it, so cascades such as
+      ψ(2S) → γ χc1 → γ γ J/ψ → g g g run step by step in the box;
+    - **hadronic transitions** (two soft gluons or one η emitted by the heavy pair):
+      ψ(2S) → J/ψ π⁺π⁻, J/ψ π⁰π⁰, J/ψ η; Υ(2S), Υ(3S) → Υ π π; Υ(3S) → Υ(2S) π π:
+      the lower level plus the light hadrons as sim hadrons, by flat phase space (no
+      m_ππ shape);
+    - **annihilation**: C = + states (χc0, χc2, ηc(2S), χb0, χb2, ηb(2S)) into g g, C = −
+      states (hc, hb, ψ(2S), Υ(nS), Υ₂(1D)) into g g g and γ g g, all as closed gluon
+      loops (section 16); J = 1⁺⁺ (χc1, χb1), which Landau–Yang forbids from g g, into
+      q q̄ g, made as a light q q̄ string (u, d, s equally) carrying the whole energy;
+      γ\* → q q̄ for 1⁻⁻ (weight e_q²);
+    - light levels: ω → π⁺π⁻π⁰ (89%), π⁰γ (8%), otherwise π⁺π⁻; η′ → η π⁺π⁻ (43%),
+      η π⁰π⁰ (22%), ρ⁰γ (30%), otherwise γγ; f₂(1270), f₂′(1525), f₀(1710) and the
+      heavy levels above open flavor (ψ(3770), Υ(4S)) by **strong decay through the
+      sim's vacuum-pair splitting**: every two-hadron split its flavors allow, weighted by
+      (p*/227 MeV)^(2ℓ+1) with the decay orbital ℓ (2 for f₂, 0 for f₀(1710)); states of
+      even J may go to two identical spinless mesons (π⁰π⁰, ηη).
+  - **Kinematics and rates.** The products are thrown with the level's mass in its rest
+    frame (not the fluctuating invariant mass), then the hadrons' relative motion is
+    scaled so the sim's energy is exact, as for every decay. Rates are the PDG width,
+    with lifetimes longer than `ONIUM_LIFE` (8 fm/c) compressed to it, like J/ψ's.
+  - Results, 40 decays each from rest (first decay): ψ(2S) J/ψ ππ 50%, γ χcJ 20%
+    (PDG 53%, 29%); χc1 → γ J/ψ 35% (34%); χc2 → γ J/ψ 20% (19.5%); hc → γ ηc 40–55%
+    (60%); Υ(2S) → Υ ππ 30%, γ χbJ 28% (26%, 18%); Υ(3S) → γ χbJ(2P) 52% (32%, small
+    sample); f₂(1270) → ππ 100%; f₂′(1525) → K K̄ 78%, ηη 22% (88%, 10%); ψ(3770) →
+    D⁰D̄⁰ : D⁺D⁻ 50 : 50 (PDG 52 : 41). `cargo run --release -p hepmation-engine
+    --example levels` repeats this.
 - **Excited hadrons.** A hadron whose rest energy is more than 30 MeV (`EXC_MIN`) above
   its PDG mass is a stretched string, as collisions leave. While the string is still
   long enough to break (excitation above σ_s·`rBreak`, 1.26 GeV) it waits and breaks
@@ -1075,29 +1128,19 @@ three modes: e⁺e⁻ beams, pp beams and custom beams.
 - **Hadronic final states.** A quark pair from a γ\*, Z, W or H is a real string of
   the sim. Up to 3 GeV of string mass, it starts as a quark and antiquark 0.3 fm apart,
   flying apart with the exact energy, and stretches and breaks by the sim's own rules
-  (section 8). ρ → u ū or d d̄ and φ → s s̄ strings have aligned spins; ω → π⁺π⁻π⁰ is
-  three-body phase space. A J/ψ or Υ made in e⁺e⁻ is a real meson of the sim: a bound
+  (section 8). ρ → u ū or d d̄ and φ → s s̄ strings have aligned spins. A J/ψ or Υ made in e⁺e⁻ is a real meson of the sim: a bound
   c c̄ or b b̄ at rest at the vertex, which the decay engine then decays (section 14:
   gluons as a closed string loop, a lepton pair, γ\* → q q̄, or ηc γ). The event counts it as
-  hadronic whatever it later does. The other ψ and Υ states decay at the vertex with
-  PDG branching fractions:
-  - ψ(2S) → ℓ⁺ℓ⁻ (0.8% e, μ; 0.3% τ), J/ψ π⁺π⁻ 35%, J/ψ π⁰π⁰ 18%, γ\* → q q̄ 1.7%,
-    γ g g 1.0%, otherwise g g g (the rest includes the radiative χ_cJ γ, not made
-    separately);
+  hadronic whatever it later does. ψ(2S), Υ(2S), Υ(3S) and ω are made the same way, as
+  meson levels of the sim stretched to their mass (section 14, Meson levels), and decay
+  there by their transitions (ψ(2S) → J/ψ π π, γ χcJ, ...) and annihilation. The states
+  above open flavor:
   - ψ(3770): a c c̄ meson of the sim at rest at its ground size with the resonance's
     mass in its motion, decayed at once by the sim's strong-decay engine, which picks
     D⁰D̄⁰ or D⁺D⁻ by phase space (about 60 : 40; PDG 52 : 41, plus 7% light hadrons);
-  - Υ → ℓ⁺ℓ⁻ (2.4–2.6% each); Υ(2S) → ℓ⁺ℓ⁻ (1.9–2.0%), Υ π⁺π⁻ 18%, Υ π⁰π⁰ 8.6%;
-    Υ(3S) → ℓ⁺ℓ⁻ (2.2–2.3%), Υ π⁺π⁻ 4.4%, Υ π⁰π⁰ 2.2%; γ\* → q q̄ (R times the muon
-    pair: 8.8, 6.8, 7.7%), γ g g (2.2, 1.9, 1.0%), otherwise g g g (with χ_bJ γ);
   - Υ(4S): the same with b b̄, giving B⁺B⁻ or B⁰B̄⁰ by phase space (PDG 51 : 49).
     String flips are held off for 32 fm/c (`HOLD_RES`) while the slow pair separates,
     or it would regroup into η_c (η_b) and a light meson.
-  Named hadrons (J/ψ π π, Υ π π) are put in the box at once as hadrons of the sim, in
-  their ground states, sharing the energy by phase space with the sim's masses, their
-  relative motion scaled so the energy is exact; g g g and γ g g are a closed string
-  loop at the vertex (Gluon loops below), γ\* → q q̄ a light string (u, d, s, and c
-  above open charm, weight e_q²).
 - **Parton shower (gluons).** Before a quark pair from a boson (or a b b̄ from top
   decay) hadronizes, it radiates gluons: the color-dipole cascade of the Ariadne
   program, slider `shower` (on). The chain q g g … q̄ is a set of color dipoles, one
@@ -1338,9 +1381,16 @@ three modes: e⁺e⁻ beams, pp beams and custom beams.
 - **Controls** (the panel's Collider tab opens this scene; its Collider section): e⁺e⁻,
   pp or Custom beams, the √s slider (log scale), − step / + step (e⁺e⁻: 5 MeV below 12
   GeV, 1 GeV above; pp and custom: 10%), Fire, Auto-fire (the next event once the box
-  is empty and every boson and pre-hadron is done) and Clear. For e⁺e⁻: jumps to the ρ,
-  ω, φ, J/ψ, ψ(2S), ψ(3770), Υ, Υ(2S), Υ(3S), Υ(4S), Z (91.2), WW (190), ZH (250), t t̄
-  (400) and 500 GeV, and the R scans. For pp: jumps to the √s of real machines (19.4 SPS,
+  is empty and every boson and pre-hadron is done) and Clear. For e⁺e⁻: the R scans. In every mode,
+  the **resonance picker**: every resonance and hadron the engine knows (the meson
+  levels of section 14, every species of the tables, Z, H, WW, ZH, t t̄), grouped by family
+  (Electroweak, Light unflavored, Strange, Charm, Charmonium, Bottom, Bottomonium, light,
+  charm, bottom and doubly/triply heavy baryons) and searchable by name in Greek or Latin
+  spelling ("psi(2s)", "chi_c1", "lambda_c"), by quark content or by J^PC. A pick shows
+  its mass, quantum numbers, width and decay mechanisms, and offers: e⁺e⁻ at √s = M for
+  the 1⁻⁻ states and the Z (the old jumps), μ⁺μ⁻ beams at m_H for the s-channel Higgs,
+  and "Make at rest" (with Repeat): the state at the vertex at rest, a level stretched to
+  its mass or a species in its ground state (antibaryons too), which the sim then decays. For pp: jumps to the √s of real machines (19.4 SPS,
   62 ISR, 200 RHIC, 630 SppS, 900 LHC injection), the hard-collision trigger `ppHard`
   and the process buttons; W or Z raise √s to at least 500 GeV and H or t t̄ to 1000
   GeV, where they are common enough to trigger on. For custom: ◂ / ▸ pick beams A and B
@@ -1520,13 +1570,14 @@ Fit runs: 3000–5000 steps at T = 0.005 and 0.02 (0.1 and 0.4 MeV), two seeds.
   - e⁺e⁻: Born-level electroweak cross sections with exponentiated initial-state
     radiation (the collision system's recoil along the beam is left out), no Bhabha
     scattering, WW and ZZ from tables;
-    bosons decay isotropically in their frame (no spin correlations); the radiative
-    χ γ decays of ψ(2S) and Υ(2S, 3S) are folded into g g g (there are no χ states);
-    gluon loops from J/ψ and Υ give fewer hadrons than data (J/ψ → g g g: 3.5 charged
+    bosons decay isotropically in their frame (no spin correlations); hadronic
+    transitions between quarkonium levels use flat phase space (no m_ππ shape) and
+    χc1, χb1 → q q̄ g is a straight light string (no gluon kink); f₂(1270) gives
+    π⁺π⁻ : π⁰π⁰ about 1 : 1 instead of the isospin 2 : 1 (the vacuum-pair splitting
+    knows no isospin); gluon loops from J/ψ and Υ give fewer hadrons than data (J/ψ → g g g: 3.5 charged
     against 3.9; Υ → g g g: 3 to 5 against about 10), like low-mass q q̄ strings in the
     sim, and can gain about 1% energy in their first steps (outside forces pulling single
-    quarks of fast-moving pieces under hadron inertia; also seen without kinks); ω → 3π and the excited ψ, Υ decays are made at the
-    vertex; the J/ψ and Υ live 8 fm/c instead of 2100 and 3600, and their lepton-pair
+    quarks of fast-moving pieces under hadron inertia; also seen without kinks); the J/ψ and Υ live 8 fm/c instead of 2100 and 3600, and their lepton-pair
     decays still count as hadronic events in the tallies.
   - W, Z and H are made on their pole masses (no Breit–Wigner line shape in the
     bosons themselves) and feel no forces. Custom beams have generators for a lepton

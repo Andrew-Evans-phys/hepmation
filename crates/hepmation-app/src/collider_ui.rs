@@ -25,7 +25,7 @@ fn range(mode: i64) -> (f64, f64) {
     }
 }
 
-/// "Jump to" energies of each mode. The resonance picker replaces this block.
+/// "Jump to" energies of pp and custom beams (e⁺e⁻ peaks are in the resonance picker).
 fn jumps(mode: i64) -> &'static [(&'static str, f64)] {
     match mode {
         0 => &[("ρ", 0.7753), ("ω", 0.78266), ("φ", 1.0195), ("J/ψ", 3.0969), ("ψ(2S)", 3.6861), ("ψ(3770)", 3.7737),
@@ -44,7 +44,8 @@ pub fn fire(e: &mut Engine) {
     }
 }
 
-pub fn panel(ui: &mut egui::Ui, e: &mut Engine, slider: &mut dyn FnMut(&mut egui::Ui, &mut Engine, &str)) {
+pub fn panel(ui: &mut egui::Ui, e: &mut Engine, picker: &mut crate::res_picker::Picker,
+             slider: &mut dyn FnMut(&mut egui::Ui, &mut Engine, &str)) {
     if e.w.p.get("collider", 0.0) < 0.5 {
         ui.label("This scene has no collider.");
         return;
@@ -100,14 +101,20 @@ pub fn panel(ui: &mut egui::Ui, e: &mut Engine, slider: &mut dyn FnMut(&mut egui
         }
     });
     ui.add_space(4.0);
-    ui.label(RichText::new("Jump to").strong());
-    ui.horizontal_wrapped(|ui| {
-        for (label, v) in jumps(mode) {
-            if ui.button(*label).clicked() {
-                e.w.p.set("colE", *v);
+    if mode != 0 {
+        ui.label(RichText::new("Jump to").strong());
+        ui.horizontal_wrapped(|ui| {
+            for (label, v) in jumps(mode) {
+                if ui.button(*label).clicked() {
+                    e.w.p.set("colE", *v);
+                }
             }
-        }
-    });
+        });
+    }
+    // every resonance and hadron of the engine, searchable (e⁺e⁻ peaks, the
+    // Higgs with μ⁺μ⁻ beams, anything made at rest)
+    picker.ui(ui, e);
+    ui.separator();
     match mode {
         0 => {
             ui.label(RichText::new("Scan R = σ(hadrons) / σ(μμ)").strong());

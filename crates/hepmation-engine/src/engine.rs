@@ -749,6 +749,13 @@ impl Engine {
         self.col_op(|col, c| col.make_level_event(c, &name))
     }
 
+    /// Any hadron species (by its table name) at rest at the collider's vertex.
+    pub fn make_species(&mut self, name: &str, anti: bool) -> bool {
+        self.ensure_tables();
+        let name = name.to_string();
+        self.col_op(|col, c| col.make_species_event(c, &name, anti))
+    }
+
     // ---- virtual photons (drawing) ----
 
     /// Sim.charged_objects: (lepton?, id, x, y, charge)
