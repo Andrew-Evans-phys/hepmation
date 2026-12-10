@@ -74,7 +74,9 @@ add next · 21 Browser rules · 22 How it runs
 - **Camera.** The mouse wheel over the stage zooms (up to 12× the start view) about the
   cursor and middle-drag pans. Z goes back to the start view, and pressed again shows the
   whole box. The zoom readout counts from the start view. Resetting a scenario (R, Reset)
-keeps the camera; a new scenario opens at its start view. The view wraps with the periodic box; zooming only
+keeps the camera and every setting (sliders, rule switches, the collider's mode, √s, beams
+and processes); only the particles start over, and a scene that cools from a hot start
+(plasma) starts hot again. A new scenario opens at its start view. The view wraps with the periodic box; zooming only
   changes the drawing, never the simulation.
 - **Changing the depth while running** stretches every depth coordinate with the box.
   Going from 0 to a positive depth spreads particles over a thin slab so forces can
@@ -194,8 +196,9 @@ keeps the camera; a new scenario opens at its start view. The view wraps with th
   u is capped at 20000 (`VMAX_REL`; a loose 330 MeV quark at 6.6 TeV, a pion at 700 GeV,
   a proton at 4.7 TeV), high enough for the collider's beams and the fastest hadrons
   of a 1 TeV collision. Kinetic energy is m c²(γ − 1).
-- **Integrator.** Semi-implicit Euler, dt = 0.5 × `Time speed` (0.15 at the default 0.3,
-  0.06 fm/c). Every rate scales with dt, so slow motion shows the same physics. Forces
+- **Integrator.** Semi-implicit Euler, dt = 0.15 × `Speed` (0.15 at the default 1,
+  0.06 fm/c; Speed runs from 0.01 to 3.3). The app runs one step per frame by default
+  (Settings, Advanced, Steps per frame). Every rate scales with dt, so slow motion shows the same physics. Forces
   change velocities before velocities move positions, which is the same trajectory as
   leapfrog (Verlet), second order. An isolated droplet with the bath off drifts about
   7 MeV in 200 time units at dt 0.15, 0.075 and 0.0375 alike: the drift is the
@@ -265,7 +268,9 @@ keeps the camera; a new scenario opens at its start view. The view wraps with th
     everything else, so what is lost is what flew out.
   With the bath on, a free hadron's mean kinetic energy is 3T/2 (measured: π 0.166,
   N 0.153 E0 at T = 0.1).
-- `T` is in E0 (T = 0.1 is 2.1 MeV). Cool down lowers it gradually.
+- `T` is in E0 (T = 0.1 is 2.1 MeV). Cool down lowers it gradually. The Sandbox panel's
+  Temperature section holds T, the thermostat, its friction and range, and Cool down;
+  moving T by hand stops a cool-down (as in the plasma scene).
 
 ## 4. Inside a hadron
 

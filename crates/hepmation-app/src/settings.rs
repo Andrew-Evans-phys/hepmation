@@ -9,9 +9,13 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// time speed a scene starts with
+    /// settings.json layout: 0 = v0.1.0 (speed in old time-speed units);
+    /// missing in a file means 0
+    #[serde(default)]
+    pub version: u32,
+    /// speed a scene starts with (1 = the old time speed 0.3)
     pub speed: f64,
-    /// sim steps per frame
+    /// sim steps per frame (Settings, Advanced)
     pub substeps: usize,
     /// scene shown at start
     pub start: String,
@@ -33,8 +37,9 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            speed: 0.3,
-            substeps: 6,
+            version: VERSION,
+            speed: 1.0,
+            substeps: 1,
             start: "soup".into(),
             scale: 1.0,
             layers: BTreeMap::new(),
@@ -47,6 +52,8 @@ impl Default for Settings {
     }
 }
 
+const VERSION: u32 = 1;
+
 pub fn path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("HEPMATION_SETTINGS") {
         return Some(PathBuf::from(p));
@@ -58,10 +65,16 @@ impl Settings {
     pub fn load() -> Self {
         let Some(p) = path() else { return Settings::default() };
         match std::fs::read_to_string(&p) {
-            Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
-                eprintln!("settings.json unreadable ({e}); using defaults");
-                Settings::default()
-            }),
+            Ok(s) => match serde_json::from_str::<Settings>(&s) {
+                Ok(mut st) => {
+                    st.migrate();
+                    st
+                }
+                Err(e) => {
+                    eprintln!("settings.json unreadable ({e}); using defaults");
+                    Settings::default()
+                }
+            },
             Err(_) => Settings::default(),
         }
     }
@@ -81,6 +94,17 @@ impl Settings {
 }
 
 impl Settings {
+    /// v0.1.0 kept the speed in old units (0.3 = today's 1) and ran 6 steps
+    /// per frame by default; now speed 1 = old 0.3 and 1 step per frame.
+    fn migrate(&mut self) {
+        if self.version < 1 {
+            self.speed /= crate::app::SPEED_UNIT;
+            self.substeps = 1;
+            self.version = VERSION;
+            self.save();
+        }
+    }
+
     /// Python for Studio: HEPMATION_PYTHON, then the setting, then the default.
     pub fn python_cmd(&self) -> String {
         if let Ok(p) = std::env::var("HEPMATION_PYTHON") {
@@ -92,5 +116,22 @@ impl Settings {
             return self.python.clone();
         }
         if cfg!(windows) { "python".into() } else { "python3".into() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_file_migrates() {
+        let mut st: Settings = serde_json::from_str(r#"{"speed": 0.3, "substeps": 6}"#).unwrap();
+        assert_eq!(st.version, 0);
+        std::env::set_var("HEPMATION_SETTINGS", std::env::temp_dir().join("hep_mig_test.json"));
+        st.migrate();
+        assert!((st.speed - 1.0).abs() < 1e-12);
+        assert_eq!(st.substeps, 1);
+        let new: Settings = serde_json::from_str(r#"{"version": 1, "speed": 0.5, "substeps": 3}"#).unwrap();
+        assert_eq!((new.speed, new.substeps), (0.5, 3));
     }
 }
