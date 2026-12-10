@@ -795,6 +795,68 @@ impl Physics {
         Ok((marks, [out.alpha, out.nuc_np, out.nuc_gam, out.nuc_bath, out.nnbar_ann]))
     }
 
+    /// Atoms.decay_bound_muons in Rust (with Decays.muon_capture). nuc: the
+    /// nuclei's Z, A, anti and member uids (mu) and nucleus (mk); be rows as
+    /// atoms_step. Returns (be, events, captures): an event (decay?, kind,
+    /// text, x, y), decay? false for a free-muon decay (log only).
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn bound_muons<'py>(&mut self, arrs: &Bound<'py, PyDict>, ev: &Bound<'py, PyDict>, n: usize,
+                        prm: PyReadonlyArray1<'py, f64>, nuc: &Bound<'py, PyDict>, be: Vec<Vec<f64>>,
+                        uidc: &Bound<'py, PyArray1<i64>>, hc: &Bound<'py, PyArray1<i64>>, bonded: Vec<i64>, max_n: usize,
+                        r_pi: f64, g_pi: f64, dt: f64, np_addr: usize, rng_addr: usize)
+                        -> PyResult<(Vec<Vec<f64>>, Vec<(bool, String, String, f64, f64)>, i64)> {
+        use hepmation_physics::em::atoms::Bound as BL;
+        use hepmation_physics::weak::bound::{bound_muons, NucInfo};
+        use hepmation_physics::weak::exec::World;
+        use hepmation_physics::weak::runtime::Params;
+        let fixed = self.fixed.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call set_constants first"))?;
+        let rt = self.decay.as_ref().ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("call decay_tables first"))?;
+        let zs: Vec<i64> = get(nuc, "Z")?;
+        let as_: Vec<i64> = get(nuc, "A")?;
+        let an: Vec<bool> = get(nuc, "anti")?;
+        let mu: Vec<i64> = get(nuc, "mu")?;
+        let mk: Vec<i64> = get(nuc, "mk")?;
+        let nuclei: Vec<NucInfo> = (0..zs.len()).map(|k| NucInfo { z: zs[k], a: as_[k], anti: an[k] }).collect();
+        let uid_nuc: std::collections::HashMap<i64, i64> = mu.iter().copied().zip(mk.iter().copied()).collect();
+        let mut bl: Vec<BL> = be.iter().enumerate().map(|(k, r)| BL { id: k as u64 + 1, uid: r[0] as i64, n: r[1] as i64,
+            l: r[2] as i64, ang: r[3], x: r[4], y: r[5], z: r[6], kd: r[7] as i64 }).collect();
+        let pp = Params { pi_rate: 0.0, sigma_s: 0.0, r_break: 0.0, max_n, r_pi, g_pi };
+        state!(arrs, n, st);
+        ph_state!(ev, phs, pn_s);
+        lep_state!(ev, lep, ln_s);
+        let (ga, gb, gt, gca, gcb, gn) = (i1(ev, "gl_a")?, i1(ev, "gl_b")?, f1(ev, "gl_t")?, i1(ev, "gl_ca")?, i1(ev, "gl_cb")?, i1(ev, "gl_n")?);
+        let (mut ga, mut gb, mut gt, mut gca, mut gcb, mut gn) = (ga.readwrite(), gb.readwrite(), gt.readwrite(), gca.readwrite(), gcb.readwrite(), gn.readwrite());
+        let gns = gn.as_slice_mut()?;
+        let mut gls = Gl { a: ga.as_slice_mut()?, b: gb.as_slice_mut()?, t: gt.as_slice_mut()?, ca: gca.as_slice_mut()?, cb: gcb.as_slice_mut()?, n: gns[0] };
+        let mut uw = uidc.readwrite();
+        let us = uw.as_slice_mut()?;
+        let mut hw = hc.readwrite();
+        let hs = hw.as_slice_mut()?;
+        let (mut uv, mut hv) = (us[0], hs[0]);
+        let prm = prm.as_slice()?;
+        let env = Env { prm, k: fixed, lk: &self.lookup };
+        // SAFETY: both addresses are live rnd_state_t buffers the caller keeps
+        let mut np = unsafe { NumbaRng::from_addr(np_addr) };
+        let mut nb = unsafe { NumbaRng::from_addr(rng_addr) };
+        let bset: std::collections::HashSet<i64> = bonded.into_iter().collect();
+        let (evs, ncap) = {
+            let mut wd = World { e: &env, s: &mut st, gl: &mut gls, lep: &mut lep, ph: &mut phs, uidc: &mut uv, hc: &mut hv,
+                                 osc: [0, 0] };
+            bound_muons(&mut wd, &rt.d, &mut np, &mut nb, &mut bl, &nuclei, &uid_nuc, &bset, max_n, &pp, dt)
+        };
+        us[0] = uv;
+        hs[0] = hv;
+        gns[0] = gls.n;
+        pn_s[0] = phs.n;
+        ln_s[0] = lep.n;
+        let be_out = bl.iter().map(|b| vec![b.uid as f64, b.n as f64, b.l as f64, b.ang, b.x, b.y, b.z, b.kd as f64]).collect();
+        let ev_out = evs.into_iter().map(|(d, t)| match d {
+            Some((k, x, y)) => (true, k.name().to_string(), t, x, y),
+            None => (false, "weak".to_string(), t, 0.0, 0.0),
+        }).collect();
+        Ok((be_out, ev_out, ncap))
+    }
+
     /// Run job k of decay_plan. Returns (status, n, done, gluon): status 0
     /// nothing happened, 1 decayed (done = (kind, text, cx, cy, ec), ec the
     /// (uid, lepton kind) of a captured bound lepton or None), 2 a gluon

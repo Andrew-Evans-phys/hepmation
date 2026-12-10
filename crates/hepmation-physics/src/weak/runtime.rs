@@ -158,17 +158,17 @@ pub struct Params {
 }
 
 /// Output of nucleon_rates, one entry per nucleon.
-struct NucRates {
-    rate: Vec<f64>,
-    shift: Vec<f64>,
-    extra: Vec<f64>,
-    comp: Vec<i64>,
-    ec: Vec<f64>,
+pub(crate) struct NucRates {
+    pub(crate) rate: Vec<f64>,
+    pub(crate) shift: Vec<f64>,
+    pub(crate) extra: Vec<f64>,
+    pub(crate) comp: Vec<i64>,
+    pub(crate) ec: Vec<f64>,
 }
 
 /// weak.Decays.nucleon_rates for nucleons hm (keys hk as matter: KEY_B + SB_P/N).
 #[allow(clippy::too_many_arguments)]
-fn nucleon_rates(e: &Env, s: &St, rt: &DecayTables, p: &Params, hm: &[[i64; 3]], hk: &[i64], n1s: &[i64]) -> NucRates {
+pub(crate) fn nucleon_rates(e: &Env, s: &St, rt: &DecayTables, p: &Params, hm: &[[i64; 3]], hk: &[i64], n1s: &[i64]) -> NucRates {
     let (w, h, d) = (e.w(), e.h(), e.d());
     let c = &e.k.all;
     let n = hk.len();
@@ -327,7 +327,7 @@ pub fn canon_order(s: &St, idx: &[usize]) -> Vec<usize> {
     v
 }
 
-fn quarks_of(s: &St, idx: &[usize]) -> Vec<Q> {
+pub(crate) fn quarks_of(s: &St, idx: &[usize]) -> Vec<Q> {
     idx.iter().map(|&i| (s.fl[i], s.a[i])).collect()
 }
 
@@ -527,11 +527,23 @@ pub enum JobOut {
 
 /// weak.Decays.capture_channel (electron capture: p e- -> n nu)
 fn capture_channel(qs: &[Q], anti: bool) -> Channel {
+    capture_channel_l(qs, anti, false)
+}
+
+/// capture_channel for an electron or (muon) a muon: p l- -> n nu_l
+pub(crate) fn capture_channel_l(qs: &[Q], anti: bool, muon: bool) -> Channel {
+    use super::tables::LE_NUM;
     let mut heir: Vec<i64> = qs.iter().map(|q| q.0).collect();
     let k = heir.iter().position(|&f| f == FL_U).unwrap();
     heir[k] = FL_D;
-    let nu = if anti { LEPTON_CONJ[LE_NU as usize] } else { LE_NU };
-    let text = if anti { "p̄ e⁺ → n̄ ν̄e (electron capture)" } else { "p e⁻ → n νe (electron capture)" };
+    let nu0 = if muon { LE_NUM } else { LE_NU };
+    let nu = if anti { LEPTON_CONJ[nu0 as usize] } else { nu0 };
+    let text = match (anti, muon) {
+        (true, false) => "p̄ e⁺ → n̄ ν̄e (electron capture)",
+        (false, false) => "p e⁻ → n νe (electron capture)",
+        (true, true) => "p̄ μ⁺ → n̄ ν̄μ (muon capture)",
+        (false, true) => "p μ⁻ → n νμ (muon capture)",
+    };
     Channel { kind: Kind::Weak, heir: Some(heir), hadrons: vec![], leptons: vec![nu], photons: 0, gamma: 1.0,
               text: text.to_string(), fixed: None, string: false, gluons: None }
 }
@@ -560,7 +572,7 @@ fn pick<'c>(chs: &'c [Channel], rt: &DecayTables, np: &mut NumbaRng) -> Option<&
 /// weak.Decays.execute up to exec::execute: kinked quarks wait, the pick,
 /// the room check; a gluon channel goes back to the caller.
 #[allow(clippy::too_many_arguments)]
-fn try_execute(wd: &mut World, rt: &DecayTables, np: &mut NumbaRng, nb: &mut NumbaRng, bonded: &HashSet<i64>,
+pub(crate) fn try_execute(wd: &mut World, rt: &DecayTables, np: &mut NumbaRng, nb: &mut NumbaRng, bonded: &HashSet<i64>,
                max_n: usize, idx: &[usize], qs: &[Q], chs: &[Channel], forced: Option<&Channel>, shift: f64,
                extra: f64, others: &[usize]) -> Result<Option<(Kind, String, f64, f64)>, JobOut> {
     if idx.iter().any(|&i| bonded.contains(&wd.s.uid[i])) {

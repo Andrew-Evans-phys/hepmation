@@ -195,31 +195,39 @@ pub fn decay_muons(wd: &mut World, np: &mut NumbaRng, rt: &DecayTables, dt: f64)
         return Vec::new();
     }
     let hit = draw(wd, np, (LE_MUM, LE_MUP), muon_rate(rt, 0.0), dt);
-    let three_d = wd.e.d() > 0.0;
-    let me = wd.e.p(wd.e.k.all.idx("MEL"));
     let mut logs = Vec::new();
     let mut gone = Vec::new();
     for p in hit {
-        if wd.lep.n as usize + 3 > wd.lep.x.len() {
-            continue;
+        if let Some(t) = decay_muon(wd, np, p) {
+            logs.push((t, false));
+            gone.push(p);
         }
-        let neg = wd.lep.k[p] == LE_MUM;
-        let kinds = if neg { [LE_NUM, LE_EM, LE_NUB] } else { [LE_NUMB, LE_EP, LE_NU] };
-        let beta = parent_beta(wd, p);
-        let moms = decay_momenta(np, MMU, &[0.0, ME_REAL, 0.0], three_d);
-        for (kd, mom) in kinds.iter().zip(&moms) {
-            let (pv, dirv) = dir_of(&boost4(mom, &beta));
-            let v = lepton_velocity(wd, *kd, &pv, &dirv, me);
-            let (x, y, z) = (wd.lep.x[p] + 2.0 * dirv[0], wd.lep.y[p] + 2.0 * dirv[1], wd.lep.z[p] + 2.0 * dirv[2]);
-            wd.add_lepton(x, y, v[0], v[1], *kd, z, v[2]);
-        }
-        logs.push(((if neg { "μ⁻ → νμ e⁻ ν̄e" } else { "μ⁺ → ν̄μ e⁺ νe" }).to_string(), false));
-        gone.push(p);
     }
     if !gone.is_empty() {
         remove_leptons(wd.lep, &gone);
     }
     logs
+}
+
+/// Decays.decay_muon: muon p into its three leptons (the caller removes p).
+/// Returns the log text, None if there is no room.
+pub fn decay_muon(wd: &mut World, np: &mut NumbaRng, p: usize) -> Option<String> {
+    if wd.lep.n as usize + 3 > wd.lep.x.len() {
+        return None;
+    }
+    let three_d = wd.e.d() > 0.0;
+    let me = wd.e.p(wd.e.k.all.idx("MEL"));
+    let neg = wd.lep.k[p] == LE_MUM;
+    let kinds = if neg { [LE_NUM, LE_EM, LE_NUB] } else { [LE_NUMB, LE_EP, LE_NU] };
+    let beta = parent_beta(wd, p);
+    let moms = decay_momenta(np, MMU, &[0.0, ME_REAL, 0.0], three_d);
+    for (kd, mom) in kinds.iter().zip(&moms) {
+        let (pv, dirv) = dir_of(&boost4(mom, &beta));
+        let v = lepton_velocity(wd, *kd, &pv, &dirv, me);
+        let (x, y, z) = (wd.lep.x[p] + 2.0 * dirv[0], wd.lep.y[p] + 2.0 * dirv[1], wd.lep.z[p] + 2.0 * dirv[2]);
+        wd.add_lepton(x, y, v[0], v[1], *kd, z, v[2]);
+    }
+    Some((if neg { "μ⁻ → νμ e⁻ ν̄e" } else { "μ⁺ → ν̄μ e⁺ νe" }).to_string())
 }
 
 fn anti_text(t: &str) -> String {
