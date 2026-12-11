@@ -229,7 +229,10 @@ fn build(rs: f64, ptmin: f64, pt0: f64) -> Table {
     Table { pt0, pts, cum, sigma: tot / N_PTS as f64 }
 }
 
-static CACHE: OnceLock<Mutex<HashMap<(i64, i64, u64), Arc<Table>>>> = OnceLock::new();
+/// Built tables by key. Each entry is filled once: a caller that asks while
+/// another thread (the warm-up) is building it waits for that table instead
+/// of building it again.
+static CACHE: OnceLock<Mutex<HashMap<(i64, i64, u64), Arc<OnceLock<Arc<Table>>>>>> = OnceLock::new();
 
 
 pub fn table(rs: f64, ptmin: f64) -> Arc<Table> {
@@ -241,16 +244,14 @@ pub fn table_reg(rs: f64, ptmin: f64, pt0: f64) -> Arc<Table> {
     let key = ((rs * 1e3).round() as i64, (ptmin * 1e3).round() as i64 + ((pt0 * 1e3).round() as i64) * 1_000_000_000,
                crate::pdf::generation());
     let c = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(t) = c.lock().unwrap().get(&key) {
-        return t.clone();
-    }
-    let t = Arc::new(build(rs, ptmin, pt0));
-    let mut g = c.lock().unwrap();
-    if g.len() > 8 {
-        g.clear();
-    }
-    g.insert(key, t.clone());
-    t
+    let cell = {
+        let mut g = c.lock().unwrap();
+        if g.len() > 8 && !g.contains_key(&key) {
+            g.clear();
+        }
+        g.entry(key).or_default().clone()
+    };
+    cell.get_or_init(|| Arc::new(build(rs, ptmin, pt0))).clone()
 }
 
 /// σ(p⊥ > p⊥min) if its table is built already (for displays, which must
@@ -260,7 +261,7 @@ pub fn sigma_cached(rs: f64, ptmin: f64) -> Option<f64> {
         return Some(0.0);
     }
     let key = ((rs * 1e3).round() as i64, (ptmin * 1e3).round() as i64, crate::pdf::generation());
-    CACHE.get().and_then(|c| c.lock().unwrap().get(&key).map(|t| t.sigma))
+    CACHE.get().and_then(|c| c.lock().unwrap().get(&key).and_then(|t| t.get().map(|t| t.sigma)))
 }
 
 /// σ(p⊥ > p⊥min) of QCD 2 → 2 (nb).

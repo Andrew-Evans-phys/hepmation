@@ -189,12 +189,15 @@ pub type Procs = Vec<(&'static str, f64, Vec<Chan>)>;
 
 /// processes(E): [(name, sigma nb, channels)] for W+, W-, Z, H, tt (cached).
 pub fn processes(e: f64) -> Arc<Procs> {
-    static CACHE: OnceLock<Mutex<HashMap<(i64, u64), Arc<Procs>>>> = OnceLock::new();
+    // each entry is built once; a second caller waits for it (see jets::table_reg)
+    static CACHE: OnceLock<Mutex<HashMap<(i64, u64), Arc<OnceLock<Arc<Procs>>>>>> = OnceLock::new();
     let key = ((e * 1e6).round() as i64, crate::pdf::generation());
     let c = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(p) = c.lock().unwrap().get(&key) {
-        return p.clone();
-    }
+    let cell = c.lock().unwrap().entry(key).or_default().clone();
+    cell.get_or_init(|| build_processes(e)).clone()
+}
+
+fn build_processes(e: f64) -> Arc<Procs> {
     let s = e * e;
     let mut out: Procs = Vec::new();
     for (name, m) in [("W⁺", M_W), ("W⁻", M_W), ("Z", M_Z)] {
@@ -248,9 +251,7 @@ pub fn processes(e: f64) -> Arc<Procs> {
         }
     }
     out.push(("tt", tot, chans));
-    let out = Arc::new(out);
-    c.lock().unwrap().insert(key, out.clone());
-    out
+    Arc::new(out)
 }
 
 pub fn sigma_inel(e: f64) -> f64 {
