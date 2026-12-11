@@ -115,6 +115,8 @@ pub struct HepApp {
     was_running: bool,
     last_sandbox: String,
     stash: Option<Stash>,
+    /// why the user's PDF set could not be used (shown in its panel)
+    pdf_err: Option<String>,
 }
 
 impl HepApp {
@@ -140,7 +142,16 @@ impl HepApp {
         let (e, cool) = Engine::load(preset, 1.0, None);
         let mut studio = crate::studio::Studio::new(st.python_cmd(), &st.last_file);
         studio.media_dir = st.media_dir.clone();
+        // the user's PDF set from the last session (the toy densities if it is gone)
+        let mut pdf_err = None;
+        if !st.pdf_set.is_empty() {
+            match hepmation_physics::pdf::load_set(std::path::Path::new(&st.pdf_set)) {
+                Ok(_) => studio.pdf_set = st.pdf_set.clone(),
+                Err(e) => pdf_err = Some(format!("Could not load the saved PDF set; using the built-in toy. {e}")),
+            }
+        }
         let mut app = HepApp {
+            pdf_err,
             studio,
             picker: Default::default(),
             page,
@@ -372,6 +383,7 @@ impl HepApp {
         }
         let texts = self.scene.draw(gpu, &mut tg.stage, &mut tg.add, &self.e, &self.view);
         self.hud.draw(&mut self.scene, gpu, &mut tg.stage, &self.e, self.view.w, self.view.h);
+        self.hud.draw_pdf_credit(&mut self.scene, gpu, &mut tg.stage, &self.e, self.view.w);
         self.scene.draw_texts(gpu, &mut tg.stage, &texts);
         tg.stage.flush(gpu);
         let (w, h) = tg.size;
@@ -646,6 +658,14 @@ impl HepApp {
             egui::CollapsingHeader::new("Collider").default_open(true).show(ui, |ui| {
                 crate::collider_ui::panel(ui, &mut self.e, &mut self.picker, &mut |ui, e, k| slider(ui, e, k));
             });
+            if self.e.w.p.get("collider", 0.0) > 0.5 && self.e.w.p.get("colMode", 0.0).round() != 0.0 {
+                egui::CollapsingHeader::new("Parton densities (PDF)").default_open(false).show(ui, |ui| {
+                    if crate::collider_ui::pdf_panel(ui, &mut self.settings.pdf_set, &mut self.pdf_err) {
+                        self.studio.pdf_set = self.settings.pdf_set.clone();
+                        self.settings.save();
+                    }
+                });
+            }
             egui::CollapsingHeader::new("Display").default_open(false).show(ui, |ui| self.display_ui(ui));
             self.physics_sections(ui);
         });

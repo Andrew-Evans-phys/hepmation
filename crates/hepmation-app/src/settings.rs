@@ -32,6 +32,9 @@ pub struct Settings {
     pub python: String,
     /// last script open in Studio
     pub last_file: String,
+    /// folder of the user's LHAPDF set for the collider ("" = the built-in
+    /// toy densities)
+    pub pdf_set: String,
 }
 
 impl Default for Settings {
@@ -48,6 +51,7 @@ impl Default for Settings {
             media_dir: String::new(),
             python: String::new(),
             last_file: String::new(),
+            pdf_set: String::new(),
         }
     }
 }
