@@ -204,7 +204,8 @@ fn jet_controls(ui: &mut egui::Ui, e: &mut Engine) {
     let mut plane = e.w.p.get("jetPlane", 1.0) > 0.5;
     if ui.checkbox(&mut plane, "Turn jets into the screen plane").on_hover_text(
         "Collisions look the same from every angle about the beam, so the event is turned about the beam \
-         until the jets lie in the screen plane, where the box is widest. Off: the azimuth is random",
+         until the jets lie in the screen plane, where the box is widest. Off: the azimuth is random \
+         (better when the camera is turned, e.g. looking down the beam)",
     ).changed() {
         e.w.p.set("jetPlane", if plane { 1.0 } else { 0.0 });
     }

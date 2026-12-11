@@ -33,12 +33,12 @@ import traceback
 
 # director calls shown on the timeline: name -> track
 TRACKS = {'caption': 'text', 'title': 'text',
-          'camera': 'camera', 'unfollow': 'camera',
+          'camera': 'camera', 'unfollow': 'camera', 'view': 'camera', 'orbit': 'camera',
           'set': 'params', 'ramp': 'params', 'cool': 'params', 'layers': 'params', 'collider': 'params',
           'loops': 'params',
           'spawn': 'actions', 'launch': 'actions', 'quark': 'actions', 'fire': 'actions', 'load': 'actions',
           'wait': 'time', 'wait_until': 'time', 'hold': 'time'}
-DUR_ARG = {'caption': 'duration', 'title': 'duration', 'camera': 'over', 'ramp': 'over'}
+DUR_ARG = {'caption': 'duration', 'title': 'duration', 'camera': 'over', 'ramp': 'over', 'view': 'over', 'orbit': 'over'}
 TIMED = {'wait', 'wait_until', 'hold'}
 
 
