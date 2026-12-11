@@ -203,7 +203,11 @@ pub fn collider_gen(py: Python<'_>, name: &str, args: &Bound<'_, PyTuple>, np_ad
                 Some((n, p1, p2, x1, x2, s)) => (n, parton_py(py, p1)?, parton_py(py, p2)?, x1, x2, s).into_py_any(py),
             }
         }
-        "is_valence" => hard::is_valence(&mut np, parton_of(&a(0)?)?, f(1)?).into_py_any(py),
+        // optional third argument: the scale Q (GeV), default 100
+        "is_valence" => {
+            let q = f(2).unwrap_or(100.0);
+            hard::is_valence(&mut np, parton_of(&a(0)?)?, f(1)?, q * q).into_py_any(py)
+        }
         "sigma_inel" => hard::sigma_inel(f(0)?).into_py_any(py),
         "processes" => {
             let p = hard::processes(f(0)?);
@@ -211,7 +215,7 @@ pub fn collider_gen(py: Python<'_>, name: &str, args: &Bound<'_, PyTuple>, np_ad
         }
         "xf" => {
             let k: String = a(0)?.extract()?;
-            hard::xf(k.as_bytes()[0], a(1)?.extract()?, f(2)?).into_py_any(py)
+            hard::xf(k.as_bytes()[0], a(1)?.extract()?, f(2)?, f(3).unwrap_or(100.0)).into_py_any(py)
         }
         "beta" => np.beta(f(0)?, f(1)?).into_py_any(py),
         "poisson" => np.poisson(f(0)?).into_py_any(py),

@@ -9,6 +9,7 @@ pub mod em;
 pub mod hadron;
 pub mod inertia;
 pub mod motion;
+pub mod pdf;
 pub mod pymath;
 pub mod sort;
 pub mod strong;
