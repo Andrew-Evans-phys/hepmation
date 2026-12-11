@@ -398,11 +398,8 @@ impl Scene {
         }
         st.add_layer(gpu, add);
         if far {
-            add.fill(gpu, [0.0; 3]);
             let items = far_items(&c);
-            let sty = crate::far::Style { balls: true, ..Default::default() };
-            let labels = self.far.draw(gpu, st, add, &items, s, wd.t, v.w as f64, v.h as f64, sty);
-            texts.extend(labels.into_iter().map(|l| Text { x: l.x, y: l.y, text: l.text, col: l.col, size: l.size, center: false }));
+            self.far.draw(gpu, st, &items, s, wd.t, v.w as f64, v.h as f64, &|p| far_proj(&c, p));
         }
         // particles far to near
         if near {
@@ -1870,14 +1867,18 @@ fn far_items(c: &Ctx) -> Vec<crate::far::Item> {
     let n = wd.n;
     let mut out = Vec::new();
     let (kb, ka, km) = (k("K_BARYON") as i64, k("K_ANTIBARYON") as i64, k("K_MESON") as i64);
-    let q3f = |fl: i64, a: i64| -> i32 { let q = if fl == 0 || fl == 3 { 2 } else { -1 }; if a > 0 { -q } else { q } };
-    let mfl = |fl: i64| -> f64 { [0.33, 0.33, 0.5, 1.5, 4.8][fl.clamp(0, 4) as usize] };
     let mut done = vec![false; n];
-    // near a wall of the box (world units), where the collider's detector takes products out
     let (bw, bh, bd) = (c.bw, c.bh, c.d);
-    let edge = |x: f64, y: f64, z: f64| {
+    let dw = if bd > 0.0 { bd } else { 1.0 };
+    // the world image nearest the box center
+    let near_c = |p: [f64; 3]| {
+        [0.5 * bw + wrap_h(p[0] - 0.5 * bw, bw), 0.5 * bh + wrap_h(p[1] - 0.5 * bh, bh),
+         if bd > 0.0 { 0.5 * bd + wrap_h(p[2] - 0.5 * bd, dw) } else { p[2] }]
+    };
+    // near a wall of the box, where the collider's detector takes products out
+    let edge = |p: [f64; 3]| {
         let m = 45.0;
-        x < m || x > bw - m || y < m || y > bh - m || (bd > 0.0 && (z - 0.5 * bd).abs() > 0.5 * bd - 25.0)
+        p[0] < m || p[0] > bw - m || p[1] < m || p[1] > bh - m || (bd > 0.0 && (p[2] - 0.5 * bd).abs() > 0.5 * bd - 25.0)
     };
     if wd.class_n == n as i64 && wd.ncl_n.n > 0 {
         let nb = &wd.ncl_n;
@@ -1893,26 +1894,24 @@ fn far_items(c: &Ctx) -> Vec<crate::far::Item> {
             }
             let ii = &mem[l];
             let cnt = ii.len().max(1) as f64;
-            let (mut vx, mut vy, mut vz, mut q3, mut m) = (0.0, 0.0, 0.0, 0, 0.0);
             let f0 = nb.first[l] as usize;
-            let ed = edge(wd.q.x[f0], wd.q.y[f0], wd.q.z[f0]);
+            let (x0, y0, z0) = (wd.q.x[f0], wd.q.y[f0], wd.q.z[f0]);
+            let (mut wx, mut wy, mut wz, mut vx, mut vy, mut vz) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
             for &i in ii {
+                wx += wrap_h(wd.q.x[i] - x0, bw);
+                wy += wrap_h(wd.q.y[i] - y0, bh);
+                wz += wrap_h(wd.q.z[i] - z0, dw);
                 vx += wd.q.vx[i];
                 vy += wd.q.vy[i];
                 vz += wd.q.vz[i];
-                q3 += q3f(wd.q.fl[i], wd.q.a[i]);
-                m += mfl(wd.q.fl[i]);
                 done[i] = true;
             }
+            let w = near_c([x0 + wx / cnt, y0 + wy / cnt, z0 + wz / cnt]);
             let mes = kd == km;
-            if mes && m < 0.7 {
-                m = 0.14;
-            }
-            let name = far_name(c, ii);
-            let v = c.rv([vx / cnt, vy / cnt, vz / cnt]);
-            out.push(Item { x: cx[l], y: cy[l], edge: ed, vx: v[0], vy: v[1], vz: v[2],
+            out.push(Item { x: cx[l], y: cy[l], w, wv: [vx / cnt, vy / cnt, vz / cnt], edge: edge(w),
                             kind: if kd == kb { Kind::Baryon } else if kd == ka { Kind::AntiBaryon } else { Kind::Meson },
-                            col: species_col(!mes, nb.sub[l]), q3, m, uids: ii.iter().map(|&i| wd.q.uid[i]).collect(), name });
+                            col: species_col(!mes, nb.sub[l]), uids: ii.iter().map(|&i| wd.q.uid[i]).collect(),
+                            name: far_name(c, ii) });
         }
     }
     for i in 0..n {
@@ -1920,37 +1919,57 @@ fn far_items(c: &Ctx) -> Vec<crate::far::Item> {
             continue;
         }
         let (cc, a) = (wd.q.c[i].clamp(0, 2) as usize, wd.q.a[i]);
-        let v = c.rv([wd.q.vx[i], wd.q.vy[i], wd.q.vz[i]]);
-        out.push(Item { x: c.f.x[i], y: c.f.y[i], edge: edge(wd.q.x[i], wd.q.y[i], wd.q.z[i]), vx: v[0], vy: v[1], vz: v[2],
-                        kind: Kind::Quark(a > 0),
-                        col: if a > 0 { ACOL[cc] } else { COL[cc] }, q3: 0, m: mfl(wd.q.fl[i]), uids: vec![wd.q.uid[i]],
+        let w = near_c([wd.q.x[i], wd.q.y[i], wd.q.z[i]]);
+        out.push(Item { x: c.f.x[i], y: c.f.y[i], w, wv: [wd.q.vx[i], wd.q.vy[i], wd.q.vz[i]], edge: edge(w),
+                        kind: Kind::Quark(a > 0), col: if a > 0 { ACOL[cc] } else { COL[cc] }, uids: vec![wd.q.uid[i]],
                         name: String::new() });
     }
     let lq = table("LEPTON_Q");
     for j in 0..wd.lep.n as usize {
         let kd = wd.lep.k[j];
-        let q = lq[kd as usize];
-        let m = match kd { 4 | 5 => 0.106, 8 | 9 => 1.78, _ => 0.000511 };
-        let neu = q == 0.0;
+        let neu = lq[kd as usize] == 0.0;
         if (neu && !c.v.show.neutrinos) || (!neu && !c.v.show.leptons) {
             continue;
         }
-        let v = c.f.lv[j];
-        out.push(Item { x: c.f.lx[j], y: c.f.ly[j], edge: edge(wd.lep.x[j], wd.lep.y[j], wd.lep.z[j]), vx: v[0], vy: v[1], vz: v[2],
+        let w = near_c([wd.lep.x[j], wd.lep.y[j], wd.lep.z[j]]);
+        let name = if neu { "" } else { ["e⁻", "e⁺", "", "", "μ⁻", "μ⁺", "", "", "τ⁻", "τ⁺"].get(kd as usize).unwrap_or(&"") };
+        out.push(Item { x: c.f.lx[j], y: c.f.ly[j], w, wv: [wd.lep.vx[j], wd.lep.vy[j], wd.lep.vz[j]], edge: edge(w),
                         kind: if neu { Kind::Neutrino } else { Kind::Lepton }, col: if neu { NEUTRINO } else { lep_col(kd) },
-                        q3: (3.0 * q).round() as i32, m, uids: vec![],
-                        name: if neu { String::new() } else { ["e⁻", "e⁺", "", "", "μ⁻", "μ⁺", "", "", "τ⁻", "τ⁺"].get(kd as usize).unwrap_or(&"").to_string() } });
+                        uids: vec![], name: name.to_string() });
     }
     if c.v.show.photons {
         let cl = k("C_LIGHT");
         for j in 0..wd.ph.n as usize {
-            let [px, py, pz] = c.f.php[j];
+            let (px, py, pz) = (wd.ph.px[j], wd.ph.py[j], wd.ph.pz[j]);
             let pm = (px * px + py * py + pz * pz).sqrt().max(1e-9);
-            out.push(Item { x: c.f.phx[j], y: c.f.phy[j], edge: edge(wd.ph.x[j], wd.ph.y[j], wd.ph.z[j]), vx: cl * px / pm, vy: cl * py / pm, vz: cl * pz / pm, kind: Kind::Photon,
-                            col: GAM, q3: 0, m: 0.0, uids: vec![], name: String::new() });
+            let w = near_c([wd.ph.x[j], wd.ph.y[j], wd.ph.z[j]]);
+            out.push(Item { x: c.f.phx[j], y: c.f.phy[j], w, wv: [cl * px / pm, cl * py / pm, cl * pz / pm], edge: edge(w),
+                            kind: Kind::Photon, col: GAM, uids: vec![], name: String::new() });
         }
     }
     out
+}
+
+/// A world point (not wrapped into the box) -> view units on the stage, for
+/// the far look's flyers past the walls.
+fn far_proj(c: &Ctx, p: [f64; 3]) -> Option<(f64, f64)> {
+    let (a, b) = match &c.pj {
+        None => (p[0], p[1]),
+        Some(pj) => {
+            let t = pj.target();
+            let (a, b, _, m) = pj.point_off([p[0] - t[0], p[1] - t[1], p[2] - t[2]]);
+            if !(a.is_finite() && b.is_finite()) || m >= 9.9 {
+                return None;
+            }
+            (a, b)
+        }
+    };
+    if c.v.zoom > 1.0 && c.pj.is_none() {
+        // zoomed in head-on the box wraps; flyers are not drawn there anyway
+        return Some(c.to_view(a, b));
+    }
+    let (ox, oy) = out_off(c.v, c.bw, c.bh);
+    if c.v.zoom > 1.0 { Some((a - c.v.cam.0, b - c.v.cam.1)) } else { Some((a + ox, b + oy)) }
 }
 
 /// Species name of a hadron made of quarks ii (collider hadron_name), "" if unknown.
