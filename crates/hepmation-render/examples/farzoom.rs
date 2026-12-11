@@ -21,7 +21,7 @@ fn main() {
               w as f64 / bw * 10.0);
     let mut gpu = Gpu::headless().unwrap();
     // (name, style, px per fm)
-    let lab = Style { labels: true, ..Default::default() };
+    let lab = Style { balls: true, ..Default::default() };
     let combos: Vec<(String, Option<Style>, f64)> = vec![
         ("B_labels_2.5".into(), Some(lab), 2.5),
         ("B_labels_1.5".into(), Some(lab), 1.5),

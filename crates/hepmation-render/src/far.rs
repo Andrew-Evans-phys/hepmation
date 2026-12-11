@@ -8,6 +8,7 @@
 
 use crate::gpu::{Blend, Gpu, Image, Layer};
 use crate::look::*;
+use crate::look::ball;
 use std::collections::{HashMap, HashSet};
 
 /// Below this many pixels per fm the far look takes over.
@@ -65,6 +66,8 @@ pub struct Style {
     pub detector: bool,
     /// species labels beside the badges
     pub labels: bool,
+    /// quark-icon balls with the name inside (Andrew's pick)
+    pub balls: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -89,6 +92,8 @@ pub struct Far {
     prev_t: f64,
     flyers: Vec<Flyer>,
     seed: u64,
+    names: Vec<(u32, i64, String)>,
+    balls: Vec<(Image, i64)>,
 }
 
 fn mixw(c: Rgb, a: f32) -> Rgb {
@@ -200,6 +205,19 @@ impl Far {
             Kind::Neutrino => 2.2,
             Kind::Photon => 2.6,
         }
+    }
+
+    /// Ball radius (px) and the name shown inside it.
+    fn ball_size(&self, it: &Item, k: f64) -> (f64, String) {
+        let (r, nm) = match it.kind {
+            Kind::Baryon | Kind::AntiBaryon => (9.0, it.name.clone()),
+            Kind::Meson => (8.0, it.name.clone()),
+            Kind::Lepton => (7.0, it.name.clone()),
+            Kind::Quark(_) => (4.0, String::new()),
+            Kind::Neutrino => (3.0, String::new()),
+            Kind::Photon => (2.6, String::new()),
+        };
+        (r * k, nm)
     }
 
     fn style_of(it: &Item) -> u8 {
@@ -461,8 +479,28 @@ impl Far {
             let r = self.radius(it, k);
             let st_ = Self::style_of(it);
             let ck = ((it.col[0] as u32) << 16) | ((it.col[1] as u32) << 8) | it.col[2] as u32;
-            let key = (ck, (r * 8.0).round() as i64, st_);
-            let (img, half) = self.badge(it.col, r, st_);
+            let (img, half, key) = if sty.balls {
+                let (rb, nm) = self.ball_size(it, k);
+                let nk = (ck, (rb * 8.0).round() as i64, nm.clone());
+                if self.names.len() > 600 {
+                    self.names.clear();
+                    self.balls.clear();
+                }
+                let pos = match self.names.iter().position(|n| *n == nk) {
+                    Some(p) => p,
+                    None => {
+                        self.names.push(nk);
+                        self.balls.push(ball(it.col, rb, &nm));
+                        self.names.len() - 1
+                    }
+                };
+                let (img, h) = self.balls[pos].clone();
+                (img, h as f32, (pos as u32, -1, 255))
+            } else {
+                let key = (ck, (r * 8.0).round() as i64, st_);
+                let (img, half) = self.badge(it.col, r, st_);
+                (img, half, key)
+            };
             let j = *idx.entry(key).or_insert_with(|| {
                 imgs.push(img);
                 imgs.len() - 1

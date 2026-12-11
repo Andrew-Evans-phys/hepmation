@@ -628,3 +628,44 @@ pub fn wavelength_color(ev: f64) -> Rgb {
     }
     [200.0, 0.0, 0.0]
 }
+
+/// A hadron or lepton drawn as one ball in the quark-icon look (faint
+/// halo disc, solid disc of radius r px), its name in dark ink inside like
+/// the Letters-mode flavor letters; a combining macron (antiparticle) is
+/// drawn as a bar over the first letter.
+pub fn ball(col: Rgb, r: f64, label: &str) -> (Image, i64) {
+    let ri = (2.2 * r).ceil() as i64 + 2;
+    let k = supersample(ri);
+    let kf = k as f64;
+    let rk = ri * k;
+    let c4 = |al: f32| [col[0], col[1], col[2], al];
+    let mut sp = Canvas::new(2 * rk, 2 * rk, c4(0.0));
+    let c = rk as f64;
+    sp.circle(c4(46.0), c, c, 2.2 * r * kf, 0);
+    sp.circle(c4(255.0), c, c, r * kf, 0);
+    let anti = label.contains('\u{304}');
+    let txt: String = label.chars().filter(|&ch| ch != '\u{304}').collect();
+    if !txt.is_empty() {
+        let ink = [10.0, 10.0, 18.0];
+        let mut px = 1.45 * r * kf;
+        let mut m = text_mask(&txt, px);
+        let fit = 1.7 * r * kf;
+        if m.w as f64 > fit {
+            px *= fit / m.w as f64;
+            m = text_mask(&txt, px);
+        }
+        let (top, base) = (m.top as f64, m.bottom as f64);
+        let (gap, th) = (0.12 * px, ((0.08 * px).round() as i64).max(1));
+        let hi = top - if anti { gap + th as f64 } else { 0.0 };
+        let y0 = c - 0.5 * (hi + base);
+        let x0 = (c - m.w as f64 / 2.0).round();
+        sp.blit_mask(&m, x0 as i64, y0.round() as i64, ink, false);
+        if anti {
+            let first: String = txt.chars().take(1).collect();
+            let fw = text_mask(&first, px).w as f64;
+            let y = y0 + top - gap - 0.5 * th as f64;
+            sp.line([ink[0], ink[1], ink[2], 255.0], [x0 + 0.1 * fw, y], [x0 + 0.9 * fw, y], th);
+        }
+    }
+    (sp.shrink(k).image(), ri)
+}
