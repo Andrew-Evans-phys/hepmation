@@ -3,7 +3,6 @@
 //!
 //! cargo run --release -p hepmation-render --example farzoom -- <out dir> <mode 0 ee | 1 pp> <sqrt s GeV> <seed> <steps> <every>
 use hepmation_engine::{consts::data, Engine};
-use hepmation_render::far::Style;
 use hepmation_render::gpu::{Blend, Gpu, Layer};
 use hepmation_render::scene::{Scene, View};
 use std::io::Write;
@@ -21,19 +20,23 @@ fn main() {
               w as f64 / bw * 10.0);
     let mut gpu = Gpu::headless().unwrap();
     // (name, style, px per fm)
-    let lab = Style { balls: true, ..Default::default() };
-    let combos: Vec<(String, Option<Style>, f64)> = vec![
-        ("B_labels_2.5".into(), Some(lab), 2.5),
-        ("B_labels_1.5".into(), Some(lab), 1.5),
-        ("B_labels_0.8".into(), Some(lab), 0.8),
+    let combos: Vec<(String, bool, f64)> = vec![
+        ("near_2".into(), true, 2.0),
+        ("far_0.9".into(), true, 0.9),
+        ("far_0.5".into(), true, 0.5),
+        ("far_0.5_side".into(), true, 0.5),
     ];
 
 
+
     let mut scenes: Vec<(Scene, View, Layer, Layer, (hepmation_render::wgpu::Texture, hepmation_render::wgpu::TextureView))> =
-        combos.iter().map(|(_, sty, pxfm)| {
+        combos.iter().map(|(name, far, pxfm)| {
             let mut v = View::new(w, h);
             v.zoom = pxfm / (w as f64 / bw * 10.0);
-            v.far = *sty;
+            v.show.far = *far;
+            if name.ends_with("side") {
+                v.camera = hepmation_render::camera::Camera::preset("side").unwrap();
+            }
             (Scene::default(), v, Layer::new(&gpu, w, h, Blend::Alpha), Layer::new(&gpu, w, h, Blend::Max), gpu.target(w, h, "fin"))
         }).collect();
     for (n, _, _) in &combos {
@@ -65,7 +68,7 @@ fn main() {
         }
         fr += 1;
         if st % 50 == 0 {
-            eprint!("step {st} t {:.0} quarks {} leptons {} photons {}\n", e.w.t, e.w.n, e.w.lep.n, e.w.ph.n);
+            eprint!("step {st} t {:.0} quarks {} leptons {} photons {} x0 {:?} y0 {:?} lx {:?}\n", e.w.t, e.w.n, e.w.lep.n, e.w.ph.n, e.w.q.x.first(), e.w.q.y.first(), e.w.lep.x.first());
             std::io::stderr().flush().ok();
         }
     }

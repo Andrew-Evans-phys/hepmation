@@ -6,6 +6,7 @@ use crate::plots::Plots;
 use eframe::egui::{self, Color32, Key, PointerButton, RichText, Sense, Vec2};
 use hepmation_engine::consts::data;
 use hepmation_engine::Engine;
+use hepmation_render::camera::{Camera, PRESETS};
 use hepmation_render::gpu::{Blend, Gpu, Layer};
 use crate::settings::Settings;
 use hepmation_render::hud::Hud;
@@ -14,6 +15,9 @@ use hepmation_render::wgpu;
 use std::time::Instant;
 
 const ZOOM_MAX: f64 = 12.0;
+/// farthest zoom-out (about 0.4 px/fm on a 1280 px stage): past the
+/// whole box the view stays centered, and below 1 px/fm hadrons become balls
+const ZOOM_MIN: f64 = 0.04;
 /// Speed 1 = a step of 0.3 × DT (the old "Time speed" 0.3)
 pub const SPEED_UNIT: f64 = 0.3;
 pub const SPEED_MIN: f64 = 0.01;
@@ -45,7 +49,8 @@ struct Stash {
 /// What Reset keeps: every slider and rule switch, and the collider's setup.
 fn kept_keys() -> Vec<String> {
     data().sliders.iter().map(|s| s.0.clone()).filter(|k| k != "D")
-        .chain(["flavor", "strings", "thermo", "colMode", "colAuto", "ppProc", "colA", "colB"].into_iter().map(String::from))
+        .chain(["flavor", "strings", "thermo", "colMode", "colAuto", "ppProc", "colA", "colB", "colFixed", "ppTrig", "jetPt",
+                "jets", "mpi", "isr", "kinks", "jetPlane"].into_iter().map(String::from))
         .collect()
 }
 const PANEL_W: f32 = 340.0;
@@ -99,22 +104,29 @@ pub struct HepApp {
     spawn: Option<&'static str>,
     anti: bool,
     press: Option<(egui::Pos2, (f64, f64))>,
+    /// the press as a world point (x, y, z when the camera is turned)
+    press3: Option<(f64, f64, Option<f64>)>,
     kick: Option<(usize, f64, f64)>,
     behind: bool,
     settings: Settings,
     settings_open: bool,
     preset_name: String,
     pan: Option<(egui::Pos2, (f64, f64))>,
+    /// alt-drag orbit: where it started and the camera then
+    orbit: Option<(egui::Pos2, Camera)>,
     stage_size: (u32, u32),
     last_fps: (Instant, u64, f64),
     studio: crate::studio::Studio,
     picker: crate::res_picker::Picker,
+    col_panel: crate::collider_ui::PanelState,
     page: Page,
     /// the page Studio was opened from
     back: Page,
     was_running: bool,
     last_sandbox: String,
     stash: Option<Stash>,
+    /// why the user's PDF set could not be used (shown in its panel)
+    pdf_err: Option<String>,
 }
 
 impl HepApp {
@@ -135,18 +147,28 @@ impl HepApp {
         }
         cc.egui_ctx.set_fonts(fonts);
         let gpu = cc.wgpu_render_state.as_ref().map(|rs| Gpu::new(rs.device.clone(), rs.queue.clone()));
-        let preset = if data().presets.iter().any(|p| p.0 == preset) { preset } else { "soup" };
+        let preset = if data().presets.iter().any(|p| p.0 == preset) { preset } else { "blank" };
         let page = if preset == "collider" { Page::Collider } else { Page::Sandbox };
         let (e, cool) = Engine::load(preset, 1.0, None);
         let mut studio = crate::studio::Studio::new(st.python_cmd(), &st.last_file);
         studio.media_dir = st.media_dir.clone();
+        // the user's PDF set from the last session (the toy densities if it is gone)
+        let mut pdf_err = None;
+        if !st.pdf_set.is_empty() {
+            match hepmation_physics::pdf::load_set(std::path::Path::new(&st.pdf_set)) {
+                Ok(_) => studio.pdf_set = st.pdf_set.clone(),
+                Err(e) => pdf_err = Some(format!("Could not load the saved PDF set; using the built-in toy. {e}")),
+            }
+        }
         let mut app = HepApp {
+            pdf_err,
             studio,
             picker: Default::default(),
+            col_panel: Default::default(),
             page,
             back: page,
             was_running: true,
-            last_sandbox: if preset == "collider" { "soup".into() } else { preset.to_string() },
+            last_sandbox: if preset == "collider" { "blank".into() } else { preset.to_string() },
             stash: None,
             e,
             preset: preset.to_string(),
@@ -171,6 +193,8 @@ impl HepApp {
             kick: None,
             behind: false,
             pan: None,
+            press3: None,
+            orbit: None,
             stage_size: (1100, 700),
             last_fps: (Instant::now(), 0, 0.0),
             settings: st,
@@ -207,6 +231,10 @@ impl HepApp {
         }
         self.box_mult = b;
         if !keep {
+            // every scene opens head-on; the View menu turns it
+            if !same {
+                self.view.camera = Camera::FRONT;
+            }
             self.view.zoom = 1.0;
             self.view.cam = (0.0, 0.0);
             if b > 1.0 {
@@ -295,24 +323,97 @@ impl HepApp {
         self.view.w as f64 / self.e.w.p.at("W") * self.view.zoom
     }
 
-    /// stage px (physical) -> world point
+    /// stage px (physical) -> plane point: the world point in the head-on
+    /// view, the point on the camera's picture plane when it is turned
     fn to_world(&self, px: f64, py: f64) -> (f64, f64) {
         let s = self.world_scale();
         let (w, h) = (self.e.w.p.at("W"), self.e.w.p.at("H"));
-        ((self.view.cam.0 + px / s).rem_euclid(w), (self.view.cam.1 + py / s).rem_euclid(h))
+        let (ox, oy) = hepmation_render::scene::out_off(&self.view, w, h);
+        let cam = if self.view.zoom > 1.0 { self.view.cam } else { (-ox, -oy) };
+        if !self.view.camera.is_front() {
+            return (cam.0 + px / s, cam.1 + py / s);
+        }
+        ((cam.0 + px / s).rem_euclid(w), (cam.1 + py / s).rem_euclid(h))
+    }
+
+    fn proj(&self) -> Option<hepmation_render::camera::Proj> {
+        let p = &self.e.w.p;
+        (!self.view.camera.is_front()).then(|| self.view.camera.proj(p.at("W"), p.at("H"), p.get("D", 0.0)))
+    }
+
+    /// stage px -> (world x, y, z): z is None in the head-on view (the scene picks it)
+    fn to_world3(&self, px: f64, py: f64) -> (f64, f64, Option<f64>) {
+        let (x, y) = self.to_world(px, py);
+        match self.proj() {
+            None => (x, y, None),
+            Some(pj) => {
+                let w = pj.unproject(x, y);
+                (w[0], w[1], (self.e.w.p.get("D", 0.0) > 0.0).then_some(w[2]))
+            }
+        }
+    }
+
+    /// the quark nearest a stage px, as seen through the camera
+    fn pick(&self, px: f64, py: f64, maxd2: f64) -> Option<usize> {
+        let (x, y) = self.to_world(px, py);
+        let Some(pj) = self.proj() else { return nearest(&self.e, x, y, maxd2) };
+        let q = &self.e.w.q;
+        (0..self.e.w.n)
+            .map(|i| {
+                let (a, b, _, _) = pj.point(q.x[i], q.y[i], q.z[i]);
+                (i, (a - x).powi(2) + (b - y).powi(2))
+            })
+            .filter(|b| b.1 < maxd2)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|b| b.0)
+    }
+
+    /// a drag on the picture plane -> a world direction
+    fn plane_to_world(&self, dx: f64, dy: f64) -> [f64; 3] {
+        match self.proj() {
+            None => [dx, dy, 0.0],
+            Some(pj) => pj.unrot([dx, dy, 0.0]),
+        }
+    }
+
+    /// The View section: camera presets, perspective, free angles.
+    fn camera_ui(&mut self, ui: &mut egui::Ui) {
+        let cur = self.view.camera.preset_name();
+        ui.horizontal_wrapped(|ui| {
+            for (name, label) in PRESETS {
+                if ui.selectable_label(cur == Some(name), label).clicked() {
+                    self.view.camera = Camera::preset(name).unwrap();
+                }
+            }
+        });
+        let c = &mut self.view.camera;
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut c.persp, "Perspective");
+            if cur.is_none() {
+                ui.label(RichText::new("custom angle").color(MUTED));
+            }
+        });
+        ui.add(egui::Slider::new(&mut c.yaw, -180.0..=180.0).text("turn °").fixed_decimals(0));
+        ui.add(egui::Slider::new(&mut c.pitch, -90.0..=90.0).text("tilt °").fixed_decimals(0));
+        ui.label(RichText::new("Alt-drag on the stage to orbit").color(MUTED));
     }
 
     fn set_zoom(&mut self, z: f64, at: (f64, f64)) {
-        let z = z.clamp(1.0, ZOOM_MAX * self.box_mult);
+        let z = z.clamp(ZOOM_MIN, ZOOM_MAX * self.box_mult);
         let (wx, wy) = self.to_world(at.0, at.1);
         self.view.zoom = z;
         if z <= 1.0001 {
-            self.view.zoom = 1.0;
+            // zoomed out past the whole box: centered, no pan
+            self.view.zoom = if z > 0.9999 { 1.0 } else { z };
             self.view.cam = (0.0, 0.0);
             return;
         }
         let s = self.world_scale();
         let (w, h) = (self.e.w.p.at("W"), self.e.w.p.at("H"));
+        if !self.view.camera.is_front() {
+            self.view.cam = (wx - at.0 / s, wy - at.1 / s);
+            return;
+        }
         self.view.cam = ((wx - at.0 / s).rem_euclid(w), (wy - at.1 / s).rem_euclid(h));
     }
 
@@ -372,6 +473,7 @@ impl HepApp {
         }
         let texts = self.scene.draw(gpu, &mut tg.stage, &mut tg.add, &self.e, &self.view);
         self.hud.draw(&mut self.scene, gpu, &mut tg.stage, &self.e, self.view.w, self.view.h);
+        self.hud.draw_pdf_credit(&mut self.scene, gpu, &mut tg.stage, &self.e, self.view.w);
         self.scene.draw_texts(gpu, &mut tg.stage, &texts);
         tg.stage.flush(gpu);
         let (w, h) = tg.size;
@@ -417,7 +519,7 @@ impl HepApp {
         let mut toggles = Vec::new();
         ctx.input(|i| {
             for (key, name) in [(Key::F, "tubes"), (Key::G, "gluons"), (Key::H, "halos"), (Key::X, "grid"), (Key::Y, "photons"),
-                                (Key::N, "letters"), (Key::V, "loops")] {
+                                (Key::N, "letters"), (Key::V, "loops"), (Key::O, "origin")] {
                 if i.key_pressed(key) {
                     toggles.push(name);
                 }
@@ -431,11 +533,15 @@ impl HepApp {
             if i.key_pressed(Key::Enter) {
                 toggles.push("fire");
             }
+            if i.key_pressed(Key::P) && i.modifiers.is_none() {
+                toggles.push("plots");
+            }
         });
         for t in toggles {
             match t {
                 "reset" => self.reset(),
                 "fire" => crate::collider_ui::fire(&mut self.e),
+                "plots" => self.toggle_plots(),
                 "step" => {
                     self.running = false;
                     self.tick(1);
@@ -449,12 +555,19 @@ impl HepApp {
                         "grid" => &mut sh.grid,
                         "photons" => &mut sh.photons,
                         "letters" => &mut sh.letters,
+                        "origin" => &mut sh.origin,
                         _ => &mut sh.loops,
                     };
                     *b = !*b;
                 }
             }
         }
+    }
+
+    /// Show or hide the live plots; remembered for the next start.
+    fn toggle_plots(&mut self) {
+        self.settings.plots = !self.settings.plots;
+        self.settings.save();
     }
 
     /// The Settings window (qt/settings.py SettingsDialog, the parts the
@@ -565,8 +678,11 @@ impl HepApp {
                 self.running = false;
                 self.tick(1);
             }
-            if ui.button("Settings").clicked() {
+            if ui.button("Settings").on_hover_text("Ctrl+,").clicked() {
                 self.settings_open = !self.settings_open;
+            }
+            if ui.selectable_label(self.settings.plots, "Plots").on_hover_text("Live plots under the stage (P)").clicked() {
+                self.toggle_plots();
             }
             if ui.button("Reset").on_hover_text("Start the scene's particles over; your settings stay (R)").clicked() {
                 self.reset();
@@ -616,6 +732,7 @@ impl HepApp {
                 }
             });
             egui::CollapsingHeader::new("Temperature").default_open(true).show(ui, |ui| self.temperature_ui(ui));
+            egui::CollapsingHeader::new("View").default_open(true).show(ui, |ui| self.camera_ui(ui));
             egui::CollapsingHeader::new("Display").default_open(false).show(ui, |ui| self.display_ui(ui));
             egui::CollapsingHeader::new("Add particles").default_open(true).show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -643,9 +760,24 @@ impl HepApp {
     /// The Collider tab's side panel.
     fn collider_side(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
+            let mut ask = None;
             egui::CollapsingHeader::new("Collider").default_open(true).show(ui, |ui| {
-                crate::collider_ui::panel(ui, &mut self.e, &mut self.picker, &mut |ui, e, k| slider(ui, e, k));
+                ask = crate::collider_ui::panel(ui, &mut self.e, &mut self.picker, &mut self.col_panel,
+                                                &mut |ui, e, k| slider(ui, e, k));
             });
+            if let Some(crate::collider_ui::Ask::Studio(code)) = ask {
+                self.studio.add_scene(&code);
+                self.set_page(Page::Studio);
+            }
+            if self.e.w.p.get("collider", 0.0) > 0.5 && self.e.w.p.get("colMode", 0.0).round() != 0.0 {
+                egui::CollapsingHeader::new("Parton densities (PDF)").default_open(false).show(ui, |ui| {
+                    if crate::collider_ui::pdf_panel(ui, &mut self.settings.pdf_set, &mut self.pdf_err) {
+                        self.studio.pdf_set = self.settings.pdf_set.clone();
+                        self.settings.save();
+                    }
+                });
+            }
+            egui::CollapsingHeader::new("View").default_open(true).show(ui, |ui| self.camera_ui(ui));
             egui::CollapsingHeader::new("Display").default_open(false).show(ui, |ui| self.display_ui(ui));
             self.physics_sections(ui);
         });
@@ -749,18 +881,36 @@ impl HepApp {
                 let s = self.world_scale();
                 let (w, h) = (self.e.w.p.at("W"), self.e.w.p.at("H"));
                 let d = p - p0;
-                self.view.cam = ((cam0.0 - (d.x * ppp) as f64 / s).rem_euclid(w), (cam0.1 - (d.y * ppp) as f64 / s).rem_euclid(h));
+                let c = (cam0.0 - (d.x * ppp) as f64 / s, cam0.1 - (d.y * ppp) as f64 / s);
+                self.view.cam = if self.view.camera.is_front() { (c.0.rem_euclid(w), c.1.rem_euclid(h)) } else { c };
             }
         }
         if resp.drag_stopped_by(PointerButton::Middle) {
             self.pan = None;
         }
+        // alt-drag: orbit the camera about the box center
+        let alt = ui.input(|i| i.modifiers.alt);
+        if alt && resp.drag_started_by(PointerButton::Primary) {
+            if let Some(p) = resp.interact_pointer_pos() {
+                self.orbit = Some((p, self.view.camera));
+            }
+        }
+        if let (Some((p0, c0)), Some(p)) = (self.orbit, resp.interact_pointer_pos()) {
+            let d = p - p0;
+            let mut c = c0;
+            c.yaw = (c0.yaw - 0.4 * d.x as f64 + 180.0).rem_euclid(360.0) - 180.0;
+            c.pitch = (c0.pitch + 0.4 * d.y as f64).clamp(-90.0, 90.0);
+            self.view.camera = c;
+        }
+        if self.orbit.is_some() && resp.drag_stopped_by(PointerButton::Primary) {
+            self.orbit = None;
+        }
+        let orbiting = self.orbit.is_some() || alt;
         // ctrl-click: remove the nearest quark
         if resp.clicked_by(PointerButton::Primary) && ui.input(|i| i.modifiers.command) {
             if let Some(p) = resp.interact_pointer_pos() {
                 let (px, py) = to_px(p);
-                let (x, y) = self.to_world(px, py);
-                if let Some(i) = nearest(&self.e, x, y, 400.0) {
+                if let Some(i) = self.pick(px, py, 400.0) {
                     self.e.remove(i);
                     self.e.classify();
                 }
@@ -769,11 +919,10 @@ impl HepApp {
         // kick: right-drag, or left-drag with no particle picked (App.start_kick / release)
         let kick_btn = if self.spawn.is_none() { [PointerButton::Secondary, PointerButton::Primary] } else {
             [PointerButton::Secondary, PointerButton::Secondary] };
-        if kick_btn.iter().any(|&b| resp.drag_started_by(b)) {
+        if !orbiting && kick_btn.iter().any(|&b| resp.drag_started_by(b)) {
             if let Some(p) = resp.interact_pointer_pos() {
                 let (px, py) = to_px(p);
-                let (x, y) = self.to_world(px, py);
-                self.kick = nearest(&self.e, x, y, 625.0).map(|i| (i, self.e.w.q.x[i], self.e.w.q.y[i]));
+                self.kick = self.pick(px, py, 625.0).map(|i| (i, self.e.w.q.x[i], self.e.w.q.y[i]));
             }
         }
         let ki = self.track_kick();
@@ -781,24 +930,36 @@ impl HepApp {
         if kick_btn.iter().any(|&b| resp.drag_stopped_by(b)) {
             if let Some(i) = ki {
                 let (mx, my) = self.view.mouse_w;
-                let (mut dvx, mut dvy) = ((mx - self.e.w.q.x[i]) * KICK_GAIN, (my - self.e.w.q.y[i]) * KICK_GAIN);
-                let v = dvx.hypot(dvy);
+                // the drag on the picture plane, from the quark to the mouse
+                let q = &self.e.w.q;
+                let (qx, qy) = match self.proj() {
+                    None => (q.x[i], q.y[i]),
+                    Some(pj) => {
+                        let (a, b, _, _) = pj.point(q.x[i], q.y[i], q.z[i]);
+                        (a, b)
+                    }
+                };
+                let mut dv = self.plane_to_world((mx - qx) * KICK_GAIN, (my - qy) * KICK_GAIN);
+                let v = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
                 let vmax = self.e.w.p.at("vmax");
                 if v > vmax {
-                    dvx *= vmax / v;
-                    dvy *= vmax / v;
+                    dv = dv.map(|a| a * vmax / v);
                 }
-                self.e.w.q.vx[i] += dvx;
-                self.e.w.q.vy[i] += dvy;
+                self.e.w.q.vx[i] += dv[0];
+                self.e.w.q.vy[i] += dv[1];
+                if self.e.w.p.get("D", 0.0) > 0.0 {
+                    self.e.w.q.vz[i] += dv[2];
+                }
             }
             self.kick = None;
             self.view.kick = None;
         }
         if let Some(name) = self.spawn {
-            if resp.drag_started_by(PointerButton::Primary) {
+            if !orbiting && resp.drag_started_by(PointerButton::Primary) {
                 if let Some(p) = resp.interact_pointer_pos() {
                     let (px, py) = to_px(p);
                     self.press = Some((p, self.to_world(px, py)));
+                    self.press3 = Some(self.to_world3(px, py));
                 }
             }
             if let Some((p0, w0)) = self.press {
@@ -809,21 +970,23 @@ impl HepApp {
                     let s = self.world_scale();
                     let (dx, dy) = (((p1.x - p0.x) * ppp) as f64 / s, ((p1.y - p0.y) * ppp) as f64 / s);
                     let _ = (w, h);
+                    let (x0, y0, z0) = self.press3.take().unwrap_or((w0.0, w0.1, None));
                     if dx.hypot(dy) * s > 8.0 {
                         let te = self.e.w.p.get("launchE", 500.0);
-                        self.e.launch(name, w0.0, w0.1, dx, dy, te, self.anti, None, 0.0);
+                        let d = self.plane_to_world(dx, dy);
+                        self.e.launch(name, x0, y0, d[0], d[1], te, self.anti, z0, d[2]);
                     } else {
-                        self.e.spawn(name, w0.0, w0.1, None, self.anti);
+                        self.e.spawn(name, x0, y0, z0, self.anti);
                     }
                     self.press = None;
                     self.view.aim = None;
                 }
             }
-            if resp.clicked_by(PointerButton::Primary) && !ui.input(|i| i.modifiers.command) {
+            if resp.clicked_by(PointerButton::Primary) && !ui.input(|i| i.modifiers.command) && !orbiting {
                 if let Some(p) = resp.interact_pointer_pos() {
                     let (px, py) = to_px(p);
-                    let (x, y) = self.to_world(px, py);
-                    self.e.spawn(name, x, y, None, self.anti);
+                    let (x, y, z) = self.to_world3(px, py);
+                    self.e.spawn(name, x, y, z, self.anti);
                 }
             }
         }
@@ -869,7 +1032,7 @@ pub fn slider(ui: &mut egui::Ui, e: &mut Engine, key: &str) {
 
 
 /// The display toggles: (settings key, label, value).
-fn toggles<'a>(sh: &'a mut Show, hd: &'a mut Hud) -> [(&'static str, &'static str, &'a mut bool); 20] {
+fn toggles<'a>(sh: &'a mut Show, hd: &'a mut Hud) -> [(&'static str, &'static str, &'a mut bool); 22] {
     [
         ("tubes", "Tubes", &mut sh.tubes), ("gluons", "Gluons", &mut sh.gluons), ("halos", "Halos", &mut sh.halos),
         ("grid", "Grid", &mut sh.grid), ("sea", "Sea", &mut sh.sea), ("bosons", "Bosons", &mut sh.bosons),
@@ -877,7 +1040,7 @@ fn toggles<'a>(sh: &'a mut Show, hd: &'a mut Hud) -> [(&'static str, &'static st
         ("neutrinos", "Neutrinos", &mut sh.neutrinos), ("virtual", "Virtual γ", &mut sh.virtual_),
         ("pions", "Pions", &mut sh.pions), ("atoms", "Atoms", &mut sh.atoms), ("flashes", "Flashes", &mut sh.flashes),
         ("bloom", "Glow", &mut sh.bloom), ("letters", "Letters", &mut sh.letters), ("loops", "Loops", &mut sh.loops),
-        ("hud", "HUD", &mut sh.hud), ("ledger", "Ledger", &mut hd.ledger), ("decays", "Decay list", &mut hd.decays),
+        ("hud", "HUD", &mut sh.hud), ("origin", "Origin", &mut sh.origin), ("far", "Far balls", &mut sh.far), ("ledger", "Ledger", &mut hd.ledger), ("decays", "Decay list", &mut hd.decays),
     ]
 }
 
@@ -941,6 +1104,9 @@ impl eframe::App for HepApp {
         if let Some(p) = tab {
             self.set_page(p);
         }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Comma)) {
+            self.settings_open = !self.settings_open;
+        }
         if self.page != Page::Studio {
             self.keys(&ctx);
         }
@@ -970,6 +1136,7 @@ impl eframe::App for HepApp {
                     self.page_switch(ui);
                 });
             });
+            self.settings_ui(&ctx);
             egui::CentralPanel::default().show(ui, |ui| self.studio.ui(ui));
             let f = self.studio.file().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
             if f != self.settings.last_file {
@@ -988,7 +1155,9 @@ impl eframe::App for HepApp {
                 self.side(ui)
             }
         });
-        egui::Panel::bottom("plots").exact_size(PLOTS_H).show(ui, |ui| self.plots.ui(ui));
+        if self.settings.plots {
+            egui::Panel::bottom("plots").exact_size(PLOTS_H).show(ui, |ui| self.plots.ui(ui));
+        }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.stage_ui(ui, frame));
         ctx.request_repaint();
     }

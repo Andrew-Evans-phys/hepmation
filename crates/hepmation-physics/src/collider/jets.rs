@@ -9,27 +9,24 @@
 //! (a gluon is a string kink: a q̄ q pair bonded at one point) into the sim
 //! together with the remnants, and the sim's strings break into the jets.
 
-use super::hard::{xf, Parton, E_LEFT, X_MAX};
+use super::hard::{pid, Parton, E_LEFT, X_MAX};
 use super::V4;
 use crate::strong::numba_rng::NumbaRng;
-use crate::weak::tables::{FL_C, FL_D, FL_S, FL_U};
+use crate::weak::tables::{FL_B, FL_C, FL_D, FL_S, FL_U};
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// GeV⁻² to nb
 const GEV2_NB: f64 = 389379.0;
-/// αs(M_Z), one-loop running with five flavors
-const AS_MZ: f64 = 0.118;
-const M_Z: f64 = 91.1876;
 /// Quark flavors in the beams and in g g → q q̄, q q̄ → q' q̄'
-const FLS: [i64; 4] = [FL_U, FL_D, FL_S, FL_C];
+const FLS: [i64; 5] = [FL_U, FL_D, FL_S, FL_C, FL_B];
 /// Phase-space points per (√s, p⊥ min) table
 const N_PTS: usize = 120_000;
 
+/// The collider's αs (pdf.rs: one loop, αs(M_Z) = 0.118, flavor thresholds)
 pub fn alpha_s(q2: f64) -> f64 {
-    let b0 = (33.0 - 2.0 * 5.0) / (12.0 * PI);
-    AS_MZ / (1.0 + b0 * AS_MZ * (q2 / (M_Z * M_Z)).ln())
+    crate::pdf::alpha_s(q2)
 }
 
 /// A color tag pair (color, anticolor) for each of the four partons
@@ -75,13 +72,10 @@ fn is_a(p: Parton) -> bool {
     matches!(p, Parton::A(_))
 }
 
-/// x f(x) of a parton in the proton
-fn pdf(p: Parton, x: f64) -> f64 {
-    match p {
-        Parton::G => xf(b'g', 0, x),
-        Parton::Q(f) => xf(b's', f, x) + xf(b'v', f, x),
-        Parton::A(f) => xf(b's', f, x),
-    }
+/// x f(x, Q²) of every parton of `partons()` from one look-up of all flavors
+fn pdfs(pd: &crate::pdf::Pdf, ps: &[Parton], x: f64, q2: f64) -> Vec<f64> {
+    let all = pd.xfx_all(x, q2);
+    ps.iter().map(|&p| crate::pdf::grid::slot(pid(p)).map_or(0.0, |k| all[k])).collect()
 }
 
 /// Spin- and color-averaged |M|²/g⁴ of the subprocesses (Ellis, Stirling,
@@ -168,8 +162,10 @@ pub fn channels_reg(rs: f64, pt2: f64, y3: f64, y4: f64, pt0: f64) -> Vec<Chan> 
     let damp = (pt2 / (pt2 + p02)).powi(2);
     let pre = PI * alpha_s(pt2 + p02).powi(2) / (s * s) * GEV2_NB * damp;
     let ps = partons();
-    let f1: Vec<f64> = ps.iter().map(|&p| pdf(p, x1)).collect();
-    let f2: Vec<f64> = ps.iter().map(|&p| pdf(p, x2)).collect();
+    // factorization scale p⊥ (the densities freeze below their lowest Q)
+    let pd = crate::pdf::active();
+    let f1 = pdfs(&pd, &ps, x1, pt2);
+    let f2 = pdfs(&pd, &ps, x2, pt2);
     let mut m = Vec::new();
     for (i, &p1) in ps.iter().enumerate() {
         for (j, &p2) in ps.iter().enumerate() {
@@ -233,7 +229,7 @@ fn build(rs: f64, ptmin: f64, pt0: f64) -> Table {
     Table { pt0, pts, cum, sigma: tot / N_PTS as f64 }
 }
 
-static CACHE: OnceLock<Mutex<HashMap<(i64, i64), Arc<Table>>>> = OnceLock::new();
+static CACHE: OnceLock<Mutex<HashMap<(i64, i64, u64), Arc<Table>>>> = OnceLock::new();
 
 
 pub fn table(rs: f64, ptmin: f64) -> Arc<Table> {
@@ -242,7 +238,8 @@ pub fn table(rs: f64, ptmin: f64) -> Arc<Table> {
 
 /// The table for √s, p⊥ min and the regularization p⊥0 (0: none), cached.
 pub fn table_reg(rs: f64, ptmin: f64, pt0: f64) -> Arc<Table> {
-    let key = ((rs * 1e3).round() as i64, (ptmin * 1e3).round() as i64 + ((pt0 * 1e3).round() as i64) * 1_000_000_000);
+    let key = ((rs * 1e3).round() as i64, (ptmin * 1e3).round() as i64 + ((pt0 * 1e3).round() as i64) * 1_000_000_000,
+               crate::pdf::generation());
     let c = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(t) = c.lock().unwrap().get(&key) {
         return t.clone();
@@ -262,7 +259,7 @@ pub fn sigma_cached(rs: f64, ptmin: f64) -> Option<f64> {
     if rs <= 2.0 * ptmin + 2.0 * E_LEFT {
         return Some(0.0);
     }
-    let key = ((rs * 1e3).round() as i64, (ptmin * 1e3).round() as i64);
+    let key = ((rs * 1e3).round() as i64, (ptmin * 1e3).round() as i64, crate::pdf::generation());
     CACHE.get().and_then(|c| c.lock().unwrap().get(&key).map(|t| t.sigma))
 }
 
@@ -498,7 +495,7 @@ impl Collider {
             let uid: Vec<i64> = ii.iter().map(|&i| c.s.uid[i]).collect();
             let p = j.p[k];
             let val = match p {
-                Parton::Q(f) if is_valence(&mut c.np, p, x) => ii.iter().position(|&i| c.s.fl[i] == f && c.s.a[i] == 0),
+                Parton::Q(f) if is_valence(&mut c.np, p, x, j.pt * j.pt) => ii.iter().position(|&i| c.s.fl[i] == f && c.s.a[i] == 0),
                 _ => None,
             };
             let z = c.np.beta(1.0, 3.0).clamp(0.02, 0.5);
@@ -550,6 +547,17 @@ impl Collider {
                     ends.push(EndS { tri: false, tag: acol, parts: vec![(Who::New(na), h)] });
                     bonds.push((na, nq));
                 }
+            }
+        }
+        // fixed target: built in the center of mass, boosted into the box
+        if let Some(bc) = self.cm_beta(c) {
+            for x in ends.iter_mut() {
+                for pt in x.parts.iter_mut() {
+                    pt.1 = crate::weak::exec::boost4(&pt.1, &bc);
+                }
+            }
+            for x in intact.iter_mut() {
+                x.1 = crate::weak::exec::boost4(&x.1, &bc);
             }
         }
         // strings: the color end and the anticolor end of each tag

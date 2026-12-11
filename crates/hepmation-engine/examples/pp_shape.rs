@@ -1,6 +1,6 @@
 //! Event dump of collider events, for event-shape checks (tools/validate).
 //!
-//! cargo run --release --example pp_shape -- <mode 0 ee | 1 pp> <sqrt s GeV> <events> <seed> [ppHard] [ppProc] [jetPt] [jets]
+//! cargo run --release --example pp_shape -- <mode 0 ee | 1 pp> <sqrt s GeV> <events> <seed> [ppHard] [ppProc] [jetPt] [jets] [key=value ...]
 //!
 //! stdout, one line per hadron that reaches the walls:
 //!   H <event> <name> <3 x charge> <tracks> <E> <px> <py> <pz> <m>      (MeV; beams along x)
@@ -16,13 +16,16 @@ fn main() {
     let nev = arg(3, 20.0) as usize;
     let seed = arg(4, 1.0) as u64;
     let hard = arg(5, 0.0);
-    let (mut e, _) = Engine::load_with(
-        "collider",
-        3.0,
-        Some(seed),
-        &[("colMode", mode), ("colE", rs), ("colAuto", 0.0), ("ppHard", hard), ("ppProc", arg(6, 0.0)), ("jetPt", arg(7, 5.0)),
-          ("jets", arg(8, 1.0))],
-    );
+    let mut kv: Vec<(String, f64)> = vec![("colMode".into(), mode), ("colE".into(), rs), ("colAuto".into(), 0.0), ("ppHard".into(), hard),
+        ("ppProc".into(), arg(6, 0.0)), ("jetPt".into(), arg(7, 5.0)), ("jets".into(), arg(8, 1.0))];
+    // further arguments: key=value parameters (e.g. colFixed=1)
+    for s in a.iter().skip(9) {
+        if let Some((k, v)) = s.split_once('=') {
+            kv.push((k.into(), v.parse().unwrap()));
+        }
+    }
+    let kvr: Vec<(&str, f64)> = kv.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+    let (mut e, _) = Engine::load_with("collider", 3.0, Some(seed), &kvr);
     e.col.rec_on = true;
     let dt = data().sim.dt;
     let (e0, pu) = (hepmation_core::units::E0_MEV, hepmation_core::units::P0_MEV);

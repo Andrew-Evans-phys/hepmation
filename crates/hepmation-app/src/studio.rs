@@ -50,6 +50,9 @@ class MyScene(Scene):
         nucleus = self.largest()
         self.camera(center=nucleus, zoom=1.6, over=2.0)
         self.wait(3)
+        self.view('orbit', over=2.0)      # front, beam, top, side, orbit
+        self.orbit(90, over=4.0)
+        self.wait(4)
 "#;
 
 // ------------------------------------------------------------------ worker
@@ -244,6 +247,8 @@ pub struct Studio {
     exp: Export,
     status: Option<String>,
     pub media_dir: String,
+    /// the user's LHAPDF set folder ("" = the toy densities), for the worker
+    pub pdf_set: String,
 }
 
 impl Studio {
@@ -283,12 +288,24 @@ impl Studio {
                           progress: 0.0, frames: 0, total: None },
             status: None,
             media_dir: String::new(),
+            pdf_set: String::new(),
         };
         if !last_file.is_empty() && Path::new(last_file).is_file() {
             s.open_file(Path::new(last_file));
         }
         s.parse();
         s
+    }
+
+    /// Append a scene (the collider's "Open in Studio") and put the cursor on
+    /// it; the file is left unsaved for the user to keep or not.
+    pub fn add_scene(&mut self, code: &str) {
+        let line = self.text.lines().count() + 3;
+        self.text = format!("{}{code}", self.text.trim_end());
+        self.parse();
+        self.jump = Some(line);
+        self.cursor_line = line;
+        self.note = "Added a scene that replays the collision. Ctrl+Enter renders it.".into();
     }
 
     pub fn file(&self) -> Option<&Path> {
@@ -458,7 +475,7 @@ impl Studio {
         let Some(mut wk) = self.take_worker() else { return };
         let display = self.path.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or(script.clone());
         wk.send(&serde_json::json!({"script": script, "display": display, "scene": scene, "mode": "preview",
-                                    "size": [w, h], "fps": fps}));
+                                    "size": [w, h], "fps": fps, "pdf": self.pdf_set}));
         self.note = if wk.ready { "Starting…".into() } else { "Starting the simulation…".into() };
         self.run = Some(wk);
         self.run_scene = scene.clone();
@@ -635,7 +652,8 @@ impl Studio {
         let Some(mut wk) = self.take_worker() else { return };
         let display = self.path.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or(script.clone());
         wk.send(&serde_json::json!({"script": script, "display": display, "scene": self.exp.scene, "mode": "export",
-                                    "size": [w, h], "fps": fps, "out": self.exp.path, "crf": crf, "x264": x264}));
+                                    "size": [w, h], "fps": fps, "out": self.exp.path, "crf": crf, "x264": x264,
+                                    "pdf": self.pdf_set}));
         self.exp.w = Some(wk);
         self.exp.progress = 0.0;
         self.exp.frames = 0;

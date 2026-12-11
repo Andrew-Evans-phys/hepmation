@@ -107,8 +107,9 @@ both.
 world). Scenes built around one object (deuteron, nuclear droplet, nucleus collision,
 collider, blank) use a box three times larger in every direction (240 × 156 × 78 fm), so
 debris has room. Gas scenes (soup, mix, nucleons, plasma, atoms, positronium) keep the
-base box, because their density is the point. The screen shows the box projected along
-its depth.
+base box, because their density is the point. By default the screen shows the box
+head-on, projected along its depth; the camera (Appendix D) can turn it to any angle,
+which changes only the picture.
 
 **The time step.** The integrator step is dt = 0.15 × `Speed` in sim time units; at
 the default speed 1 that is dt = 0.15 = 0.06 fm/c (Speed runs from 0.01 to 3.3; the app
@@ -979,9 +980,19 @@ Beyond ⁴He the sim binds nuclei too tightly (section 19), so with the bath off
 ## 15. The collider
 
 The Collider scene sends two beams at each other at the center of a 240 fm box; the
-box walls are the detector. Modes: e⁺e⁻ (√s 0.6–500 GeV), pp (2.2–1000 GeV) and custom
-beams (0.6–1000 GeV). The event generators below decide **what** is produced at the
-vertex; the sim then decides **how it hadronizes**.
+box walls are the detector. Modes: e⁺e⁻ (√s 0.6–500 GeV), pp (2.2–1000 GeV, or a beam on
+a proton at rest, √s 2.2–90 GeV) and custom beams (0.6–1000 GeV). The event generators
+below decide **what** is produced at the vertex; the sim then decides **how it
+hadronizes**.
+
+**Collision IDs.** Each fire reseeds both random streams of the engine from a fresh
+32-bit seed (`Collider::fire`, setting `eventIds`, on). A collision is named by its mode,
+√s, seed and the collider settings that differ from their defaults, e.g.
+`pp-900-3141592653~ppHard=1,ppProc=5` (`hepmation-engine/src/event_id.rs`). Fired in an
+empty box with those settings, the same ID gives the same collision step for step
+(`Engine::replay`, tested for e⁺e⁻ and pp), whatever ran before. The app shows the last
+ID (only the last is kept) with Copy, Replay and Open in Studio, which adds a scene calling
+`self.replay(id)`.
 
 ### 15.1 e⁺e⁻
 
@@ -1007,12 +1018,31 @@ with PDG constants (M_Z = 91.1876, M_W = 80.377, M_H = 125.25 GeV, sin²θ_W = 0
   spectrum G(x) = βx^(β−1)(1 + 3β/4) − β(1 − x/2), β = (2α/π)(2 ln(E/m_e) − 1), times σ(s′).
   This lowers the Z peak and gives the radiative return to the Z. The photon flies along
   the beam.
+- **Light pairs below about 1.1 GeV.** A q q̄ pair is normally made 3 fm apart and flying
+  apart; for light quarks that alone holds about 1.1 GeV. Below it (ρ, ω, φ on their
+  peaks, the low continuum, beams that lost energy to ISR) the pair is made at rest,
+  stretched until its rest energy is the available energy: a meson of that mass, as an
+  s-channel vector meson is, which the sim decays or breaks. Below the pair's ground
+  energy it falls back to two light hadrons (π⁺π⁻, or K⁺K⁻, K⁰K̄⁰, π⁺π⁻π⁰ for s s̄). A
+  channel that still cannot be made is drawn again, so no collision vanishes without a
+  trace (before this, 29 of 30 collisions at the φ peak made nothing).
+- **R scans** (Scan R buttons) draw R = σ(hadrons)/σ(μμ) at evenly spaced energies plus
+  points across every resonance peak in the range (its width folded with the beam spread),
+  so narrow states such as J/ψ (about 1 MeV wide) are never stepped over.
 
 **Resonance picker.** The Collider tab lists every resonance in the code: the
 electroweak peaks (Z, H via μ⁺μ⁻, WW, ZH, t t̄), every meson level of section 13.5 and
-every hadron species, grouped by family (light, strange, charmonium, bottomonium, ...)
-and sorted by mass, with J^PC, the spectroscopic term n^(2S+1)L_J, the width and the main
-decays. Search accepts Greek or Latin names ("chi_c1", "ups", "η′"). A selection can be
+every hadron species. They are grouped by how collisions make them: **beam peaks**
+(the 1⁻⁻ levels and electroweak states the beams make directly), **decays of beam
+peaks** (levels reached by the transition table, e.g. χ_cJ from ψ(2S)), **hadronization**
+(every species string breaking makes; Bc, the spin-3/2 heavy baryons and Ω_c, Ω_b are
+marked rare), and **only made at rest**: the light excited levels η′, f₂, f₂′, f₀(1710)
+(the sim names a light excited meson only when it is made as one), h_b(1P) and Υ₂(1D)
+(no transition leads to them) and the doubly and triply heavy baryons. A survey of about
+8,000 events (`examples/produced.rs`: e⁺e⁻ at 19 energies, pp at 5, the triggers)
+found every hadronization entry except some of the rare ones, and none of the
+at-rest ones. Within a group entries are by family and mass, with J^PC, the
+spectroscopic term n^(2S+1)L_J, the width and the main decays. Search accepts Greek or Latin names ("chi_c1", "ups", "η′"). A selection can be
 reached as an e⁺e⁻ (or μ⁺μ⁻) peak at its mass, or made at rest in the box (`Make at
 rest`, with `Repeat` making a new one whenever the box is empty).
 
@@ -1067,18 +1097,24 @@ changes is paid from the six quarks' motion. Flips are held off 3.2 fm/c so the 
 do not simply flip back. If the exchange cannot be paid and both strings are heavier than
 3 GeV, Lund takes over (with the warning).
 
-**Hard collisions** (with probability `ppHard` = 0.25, a trigger; real ones are rare and
-the event text gives the true σ and ratio). A parton of each proton (x₁, x₂) meets with
-ŝ = x₁x₂s:
-- **Parton densities** x f(x) = N x^a (1 − x)^b at a fixed scale Q ≈ 100 GeV (no
-  evolution): u_v a = 0.6, b = 3.8; d_v 0.65, 4.8; the sea (ū : d̄ : s : c = 1 : 1.15 : 0.65
-  : 0.3) a = −0.38, b = 11, carrying 20% of the momentum; the gluon a = −0.5, b = 5.5 with
-  the rest (47%). The shapes were set so the W and Z cross sections match data.
+**Real rates by default.** With `ppHard` = 0 (the default) every process comes at its
+real rate: QCD jets above `jetPt` with probability σ(jets)/σ_inel, then W, Z, H and t t̄
+with probability Σσ/σ_inel (about 10⁻⁶ at 1 TeV), then the soft collision, each followed
+by multiparton interactions. A **trigger** fills a share `ppHard` of the collisions with
+chosen hard processes, as a detector trigger keeps rare events (the event text gives the
+true σ and ratio): `ppProc` 1–4 pick W, Z, H or t t̄, 0 all four by σ, 5 QCD jets, and 6
+any set of them (`ppTrig` bits: 1 jets, 2 W, 4 Z, 8 H, 16 t t̄) drawn by their cross
+sections, so jets outnumber the rest by about 10⁴. In a hard collision a parton of each
+proton (x₁, x₂) meets with ŝ = x₁x₂s:
+- **Parton densities** (`pdf/`, see below) at the factorization scale Q = M_W, M_Z, M_H,
+  or m_t for t t̄.
 - **Processes** at leading order times a K factor: q q̄′ → W, σ̂ = (π√2/3) G_F M_W² |V|²
-  δ(ŝ − M_W²); q q̄ → Z likewise with g_V² + g_A²; gg → H, σ̂ = π²Γ(H → gg)/(8M_H)
-  δ(ŝ − M_H²); gg, q q̄ → t t̄ (Combridge, αs(m_t) = 0.108). K = 1.25 (W, Z), 2.8 (H), 1.45
-  (t t̄). At 1 TeV: W⁺ 5.2 nb, W⁻ 2.3 nb, Z 1.8 nb, H 0.31 pb, t t̄ 0.034 pb; inelastic
-  σ 51 mb.
+  δ(ŝ − M_W²); q q̄ → Z likewise with g_V² + g_A² (u, d, s, c, b); gg → H, σ̂ =
+  π²Γ(H → gg)/(8M_H) δ(ŝ − M_H²); gg, q q̄ → t t̄ (Combridge, αs(m_t) = 0.108). K = 1.33
+  (W, Z), 2.8 (H), 1.45 (t t̄). With the toy densities: W⁺, W⁻, Z = 1.06, 0.39, 0.29 nb at
+  500 GeV (STAR: 1.08, 0.40 nb for W⁺, W⁻), 57, 38, 28 nb at 7 TeV (ATLAS: 56, 38, 28) and
+  105, 75, 55 nb at 13 TeV (ATLAS: 109, 81, 59); at 13 TeV H 67 pb, t t̄ 0.68 nb; inelastic
+  σ 51 mb at 1 TeV.
 - **Boson p_T** from the Sudakov factor exp(−∫ dk²/k² (C αs/π)(ln(Q²/k²) − B)) (quarks
   C = 4/3, B = 3/2; gluons C = 3, B = 1.92) plus 1 GeV intrinsic k_T; median Z p_T 5 GeV
   (data about 6). The remnants take the recoil.
@@ -1087,13 +1123,43 @@ the event text gives the true σ and ratio). A parton of each proton (x₁, x₂
   two sea partons leave a quark and an antiquark; two gluons leave color octets, made as
   one quark of each proton changing partners. Charge and baryon number are exact.
 
+**Parton densities** (`hepmation-physics/src/pdf/`). Everything that needs x f(x, Q²) (the
+processes above, QCD jets, multiparton interactions) reads the active set.
+- **The toy densities (default)** are HEPmation's own. At Q₀ = 1.3 GeV, x f = N x^a (1 − x)^b:
+  u_v a = 0.75, b = 3 (2 quarks); d_v 0.75, 4 (1 quark); ū −0.2, 7 and d̄ −0.2, 6 with one
+  normalization (d̄ > ū at large x); s = s̄ = 0.4 (ū + d̄)/2; all sea quarks and antiquarks
+  carry 15% of the momentum and the gluon (−0.1, 5) the rest (40%). No charm or bottom at Q₀.
+  The shapes are set so the W and Z cross sections above match data from 500 GeV to 13 TeV
+  to about 10%.
+- **Evolution**: leading-order DGLAP, dq/dτ = P_qq ⊗ q + P_qg ⊗ g, dg/dτ = P_gq ⊗ Σ(q + q̄)
+  + P_gg ⊗ g with τ = ∫ αs/2π d ln Q², in x space: x f on 150 knots in u = ln(1/x) + 20(1 − x)
+  from x = 10⁻⁷ to 1, each splitting function a matrix (8-point Gauss–Legendre between knots,
+  cubic Lagrange interpolation), stepped by fourth-order Runge–Kutta (Δτ ≤ 0.002). The coupling
+  is the collider's: one loop, αs(M_Z) = 0.118, n_f = 3, 4, 5 with αs continuous at
+  m_c = 1.3 GeV and m_b = 4.75 GeV, where c and b start from zero (LO matching). It is the
+  shower's αs above m_b. The result is tabulated from 1.3 GeV to 100 TeV (Δ ln Q² ≤ 0.25),
+  one subgrid per n_f, the layout of an LHAPDF set, and read like one (below). Evolving takes
+  about 0.15 s, once. Momentum and valence numbers stay within 3 × 10⁻⁴; on the Les Houches LO
+  benchmark the evolution agrees with HOPPET to 10⁻⁵ at Q = 100 GeV (a unit test).
+- **A user's LHAPDF set.** HEPmation ships no PDF sets. In the Collider tab ("Parton densities",
+  "Load PDF set…"), or `hepmation.load_pdf_set(folder)` in a scene script, the user points
+  at a set folder they downloaded; the central member (`NAME_0000.dat`, format lhagrid1) is
+  read by HEPmation's own reader (no LHAPDF code): log-bicubic Hermite interpolation in
+  ln x and ln Q² with LHAPDF's knot derivatives, the upper subgrid at a shared Q knot, Q
+  frozen at the grid's edges, below the lowest x a power law through the two lowest knots.
+  On a HOPPET-written grid it reproduces HOPPET's own values to 10⁻⁵. The set's αs is not
+  used: the collider keeps its own coupling. While a user set is active, every picture of a pp
+  or custom-beam collider scene, in the app and in exported frames and videos (with or
+  without the other text), carries a label at the top naming the set and its `Reference`
+  from the .info file. The app remembers the folder between sessions.
+
 **QCD jets** (`collider/jets.rs`). Two partons scatter hard, q q′, q q, q q̄, q g, g g →
 two partons, at leading order: dσ/(dp⊥² dy₃ dy₄) = Σ x₁f(x₁) x₂f(x₂) dσ̂/dt̂ over all parton
-pairs (u, d, s, c and gluons, the densities above), with the textbook spin- and
+pairs (u, d, s, c, b and gluons, the active densities at Q = p⊥, frozen below 1.3 GeV), with the textbook spin- and
 color-averaged |M|² (Ellis, Stirling and Webber, table 7.1; 1/2 for identical final
-partons) and αs at one loop (αs(M_Z) = 0.118, five flavors) at the scale p⊥. The cross
+partons) and the collider's αs at the scale p⊥. The cross
 section above a p⊥ cut (`jetPt`, 5 GeV by default) is integrated once per √s and cut by
-Monte Carlo; for p⊥ > 5 GeV it is 0.9 mb at 546 GeV and 2.1 mb at 900 GeV, 2 to 4% of the
+Monte Carlo; for p⊥ > 5 GeV it is 0.88 mb at 546 GeV and 1.9 mb at 900 GeV, 2 to 4% of the
 inelastic cross section (p⊥ > 2 GeV would exceed it at 900 GeV: that is where multiparton
 interactions take over). Jets come two ways: with the trigger (`ppHard` and the "QCD jets"
 process) every triggered collision is a hard scatter above the cut, and with "jets at
@@ -1116,7 +1182,9 @@ the next. All of these are real sim quarks; each string gets its 4-momentum exac
 (`set_motion`) and the sim's string breaking makes the jets' hadrons. Energy and momentum
 are exact (checked per event to 0.01 MeV). Collisions look the same from every angle
 about the beam, so by default (`jetPlane`) the event is turned about the beam until the
-jets lie in the screen plane, where the box is widest (26 fm deep against 90 fm high).
+jets lie in the head-on screen plane, where the box is widest (78 fm deep against 156 fm
+high). With the camera turned (looking down the beam, or orbiting) this turn is better
+off, since it would line every event up the same way.
 There is no final-state shower on the jets yet, so they are Lund-string jets: hadrons
 along the string from each jet parton to the remnant it is joined to.
 
@@ -1131,10 +1199,10 @@ interaction (the soft color exchange, a jet pair or a W, Z, H, t t̄) the same t
 scatter again. The number of extra scatters is Poisson with mean
 σ_int(p⊥0)/σ_inel × O(b)/⟨O⟩, where σ_int is the 2 → 2 cross section above with the
 Sjöstrand–van Zijl damping dσ/dp⊥² × (p⊥²/(p⊥² + p⊥0²))², αs at p⊥² + p⊥0², integrated from
-p⊥ = 0; p⊥0 = 2.5 GeV (√s/900 GeV)^0.2 (tuned to UA5 dN/dη; these densities' steep small-x
-gluon needs a larger p⊥0 than Pythia's ≈ 1.5 GeV); and O(b) = exp(−b²/2r²) with
+p⊥ = 0; p⊥0 = 1.42 GeV (√s/900 GeV)^0.08 (tuned to UA5 multiplicities with the toy
+densities); and O(b) = exp(−b²/2r²) with
 r = 0.5 fm is the protons' overlap at impact parameter b, normalized over the collisions.
-Mean extra scatters: 0.7 at 53 GeV, 1.4 at 200 GeV, 2.1 at 546 GeV, 2.6 at 900 GeV. Each scatter's
+Mean extra scatters: 0.8 at 53 GeV, 1.5 at 200 GeV, 2.1 at 546 GeV, 2.5 at 900 GeV, 4.8 at 7 TeV. Each scatter's
 kinematics and x₁, x₂ are drawn from the full 2 → 2 sum, but both outgoing partons are
 made gluons (gg → gg dominates at these p⊥). Its momentum is taken from the two strings
 that carry the most momentum along each beam (the remnants), with E and p exact, and
@@ -1148,6 +1216,18 @@ There is no initial-state radiation in soft events and no diffraction. Soft even
 500 GeV without multiparton interactions (297 events,
 `cargo run --release --example pp_shape -- 1 500 25 <seed>`): charged ⟨p⊥⟩ 0.53 GeV (data
 about 0.43), 2% of charged hadrons above 2 GeV and 0.1% above 5 GeV.
+
+**Fixed target** (`colFixed`). Proton A carries the lab momentum that gives √s on proton
+B at rest, E = (s − 2m²)/2m (a 400 GeV SPS beam gives 27.4 GeV), and B waits at the
+vertex. Every collision is still built in the center of mass, which moves at
+β = p_lab/(E + m): hard scatters, jets and multiparton interactions boost their partons'
+4-momenta into the box, and the soft color exchange boosts both protons' quarks (their
+proper velocities, a Lorentz boost of each hadron's motion that keeps its inside) into
+the center of mass, exchanges there and boosts the two new strings back. The sim boosts a
+hadron's ground-state rest energy but not its excitation, so the event energy is put
+back exactly afterwards. √s stops at 90 GeV, where the beam's proper velocity reaches the
+sim's limit (`VMAX_REL`). Everything flies on along the beam: at 27.4 GeV the center of
+mass has rapidity 3.4.
 
 ### 15.5 Custom beams
 
@@ -1261,7 +1341,7 @@ kaon mixing (section 13.7).
 | W → hadrons | 67.5% | 67.4% |
 | e⁺e⁻ charged tracks at 10, 30, 91 GeV (shower on) | 6.6, 10.5, 16.5 | about 8, 13, 21 |
 | Z: η, ω, η′, baryons + antibaryons per u ū event | 0.4, 0.6, 0.07, 1.2 | 1.0, 1.0, 0.15, about 2 |
-| pp charged multiplicity (UA5 NSD trigger) at 53, 200, 546, 900 GeV | 11.7, 21.4, 28.1, 31.1 | 11.6, 21.4, 29.4, 35.6 (UA5) |
+| pp charged multiplicity (UA5 NSD trigger) at 53, 200, 546, 900 GeV | 10.8, 21.6, 28.2, 30.5 | 11.6, 21.4, 29.4, 35.6 (UA5) |
 | pp charged ⟨p⊥⟩ at 500 GeV | 0.53 GeV | about 0.43 GeV (UA5, CDF) |
 | J/ψ → ggg charged multiplicity | 3.5 | 3.9 |
 | K_L semileptonic charge asymmetry | 3.23 × 10⁻³ | 3.32 × 10⁻³ |
@@ -1345,7 +1425,13 @@ Roughly in order of how much they matter for what the sim shows.
   scatters are all made gluons. At 900 GeV the intermediate region 1.5 < η < 3.5 is about
   20% low (31 charged against 35.6) and ⟨p⊥⟩ rises too steeply with N_ch. Jets have no
   final-state shower yet. Initial-state radiation in pp only sets the boson's p_T; its gluons are not
-  made. PDFs have a fixed scale and cross sections are LO × K.
+  made. Densities and cross sections are leading order (× K); the toy densities are not a fit.
+- **Hadronization makes ground-state hadrons only**: η′, f₂, f₂′ and f₀(1710) (made in
+  real fragmentation at the percent level) appear only when made at rest; h_b(1P) and
+  Υ₂(1D) are not reached by any transition; doubly heavy baryons never form.
+- **Fixed target** frames: the sim's hadrons boost their ground rest energy but not their
+  excitation (Bakamjian–Thomas inertia), so the soft exchange is made in the center of
+  mass and the event energy restored afterwards; √s is limited to 90 GeV.
 - **e⁺e⁻**: Born-level electroweak; no Bhabha; WW and ZZ from tables; bosons on their pole
   mass, decaying isotropically (no spin correlations); ISR recoil along the beam left out.
 - **Meson-level decays**: transitions share energy by flat phase space (no ππ mass
@@ -1443,9 +1529,14 @@ a visual pace only). Slider names are in `code`; other names are engine constant
 | `cpViol` | ε_K on | 1 | PDG | §13 |
 | `W_FRAG` | sim fragments strings up to 2 TeV | 2000 GeV | design | §15 |
 | `R_X` | pp exchange reach 1 fm (≈ 31 mb) | 10 | fitted (σ_inel) | §15 |
-| `ppHard` | hard trigger fraction 0.25 | 0.25 | display | §15 |
-| PDF shapes | see §15.4 | | fitted (σ_W, σ_Z) | §15 |
-| K factors | 1.25 (W, Z), 2.8 (H), 1.45 (t t̄) | | borrowed (NLO/NNLO ratios) | §15 |
+| `ppHard` | pp trigger share (0: every process at its real rate) | 0 | display | §15 |
+| `ppTrig` | processes the trigger keeps with `ppProc` 6 (bits: jets, W, Z, H, t t̄) | 31 | display | §15 |
+| `colFixed` | pp on a proton at rest | 0 | display | §15 |
+| `eventIds` | reseed the random streams at each fire (collision IDs) | 1 | design | §15 |
+| Toy PDF shapes at Q₀ = 1.3 GeV | see §15.4 | | set by hand (σ_W, σ_Z) | §15 |
+| m_c, m_b (thresholds) | 1.3, 4.75 GeV | | standard | §15 |
+| MPI p⊥0 | 1.42 GeV (√s/900)^0.08 | | tuned (UA5 N_ch) | §15 |
+| K factors | 1.33 (W, Z), 2.8 (H), 1.45 (t t̄) | | borrowed (NLO/NNLO ratios) | §15 |
 | `HOLD`, `HOLD_RES` | flips held 3.2, 32 fm/c | | guess | §15 |
 | `T` | temperature, 0.1 = 2.06 MeV | 0.1 | scene | §16 |
 | `rDPD` | pair thermostat range 1.6 fm (6 fm quark scenes) | 16 (60) | numerical | §16 |
@@ -1519,10 +1610,13 @@ the Python reference engine; `tools/parity` checks this.
 | Parton shower, gluon loops | `hepmation-physics/src/collider/shower.rs` |
 | Lund fallback | `hepmation-physics/src/collider/lund.rs` |
 | pp hard scattering | `hepmation-physics/src/collider/hard.rs` |
+| Parton densities: toy, DGLAP, LHAPDF reader | `hepmation-physics/src/pdf/` |
 | pp soft, custom beams, VMD | `hepmation-physics/src/collider/beams.rs` |
 | Collider state, placement, bosons, detector | `hepmation-physics/src/collider/col.rs` |
 | Making levels and hadrons at rest | `hepmation-physics/src/collider/reso.rs` |
 | Resonance picker | `hepmation-app/src/res_picker.rs` |
+| Collision IDs and replay | `hepmation-engine/src/event_id.rs` |
+| Collider panel (pp trigger, fixed target, scans) | `hepmation-app/src/collider_ui.rs` |
 
 ---
 
@@ -1550,3 +1644,22 @@ What is drawn is chosen to show the physics; nothing drawn changes it.
 - **Pre-hadrons** from the Lund fallback are faint dots until they form.
 - The **depth** of the 3D box is shown by size and brightness; far particles are smaller
   and dimmer.
+- **The camera.** Every scene opens head-on (world x right, y down, z toward the viewer),
+  and the periodic box wraps at the screen edges. The View menu (and the director's
+  `view()` and `orbit()`) turns the camera about the point it is centered on: down the
+  beam (along x), from the top, a three-quarter view, or any turn and tilt, flat or with
+  perspective. A turned camera shows the scene unwrapped around that point, each bound
+  cluster kept whole, and depth shading follows the depth from the camera. Head-on, the
+  grid is a flat square grid in fm; when the camera turns it becomes a sky grid of
+  latitude and longitude lines (15° apart, poles straight up and down) on a sphere at
+  infinity around the eye, which turns with the camera but does not pan or zoom, with the
+  ±x, ±z, up and down directions labeled where they meet the sky. The Origin toggle
+  (key O) draws a small x, y (up), z axis marker at the box center in any view.
+- **Far zoom.** The wheel zooms out past the whole box (down to 0.04x), the box staying
+  centered. Below 1 pixel per fm each hadron and charged lepton is drawn as one ball in
+  the quark-icon look (faint halo, solid disc in the species color) with its name inside
+  in dark ink, as Letters mode labels quarks (a bar over the letter for antiparticles);
+  loose quarks and photons are small dots, and quark icons, rings, strings inside
+  hadrons and gluon curls are skipped. Products that leave through the walls keep flying
+  beyond the box in a straight line (drawing only). The Display toggle "Far balls" turns
+  this off.

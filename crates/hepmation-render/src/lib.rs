@@ -1,3 +1,4 @@
+pub mod camera;
 pub mod curls;
 pub mod gpu;
 pub mod hud;

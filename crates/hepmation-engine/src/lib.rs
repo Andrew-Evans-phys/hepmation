@@ -4,6 +4,7 @@
 
 pub mod consts;
 pub mod engine;
+pub mod event_id;
 pub mod pcg;
 pub mod presets;
 pub mod world;

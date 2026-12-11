@@ -11,8 +11,8 @@ use crate::look::*;
 use crate::look::ball;
 use std::collections::{HashMap, HashSet};
 
-/// Below this many pixels per fm the far look takes over.
-pub const FAR_PXFM: f64 = 3.0;
+/// Below this many pixels per fm (extreme zoom-out) the far look takes over.
+pub const FAR_PXFM: f64 = 1.0;
 /// Speed of light in sim units (0.1 fm) per time unit.
 const C: f64 = 4.0;
 
@@ -33,8 +33,8 @@ pub enum Kind {
 pub struct Item {
     pub x: f64,
     pub y: f64,
-    /// depth in the box (0..D)
-    pub z: f64,
+    /// near a wall of the box (where products leave)
+    pub edge: bool,
     pub vx: f64,
     pub vy: f64,
     pub vz: f64,
@@ -232,11 +232,12 @@ impl Far {
     /// Draw. items in view units; s px per unit; t sim time; bx the box
     /// in view units [x0, y0, x1, y1]; d its depth; vw, vh the stage in px.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, gpu: &mut Gpu, st: &mut Layer, add: &mut Layer, items: &[Item], s: f64, t: f64, bx: [f64; 4],
-                d: f64, vw: f64, vh: f64, sty: Style) -> Vec<Label> {
+    pub fn draw(&mut self, gpu: &mut Gpu, st: &mut Layer, add: &mut Layer, items: &[Item], s: f64, t: f64, vw: f64,
+                vh: f64, sty: Style) -> Vec<Label> {
         let k = (vh / 720.0).max(0.6);
-        let (cx, cy) = (0.5 * (bx[0] + bx[2]), 0.5 * (bx[1] + bx[3]));
-        let half_diag = 0.5 * ((bx[2] - bx[0]).hypot(bx[3] - bx[1]));
+        // the detector sits around the middle of the stage
+        let (cx, cy) = (0.5 * vw / s, 0.5 * vh / s);
+        let half_diag = 0.25 * vw.hypot(vh) / s;
         // detector radii (units): tracker edge, calorimeter, muon
         let (r_trk, r_cal0, r_cal1, r_mu) = (half_diag * 1.08, half_diag * 1.9, half_diag * 2.6, half_diag * 3.3);
         // ---- flyers: what vanished at the walls since the last frame
@@ -247,17 +248,9 @@ impl Far {
         let dt = t - self.prev_t;
         if dt > 0.0 {
             let now: HashSet<i64> = items.iter().flat_map(|i| i.uids.iter().copied()).collect();
-            let margin = 45.0;
-            let near_wall = |x: f64, y: f64, z: f64| {
-                x - bx[0] < margin || bx[2] - x < margin || y - bx[1] < margin || bx[3] - y < margin
-                    || (d > 0.0 && (z - 0.5 * d).abs() > 0.5 * d - 25.0)
-            };
             let prev = std::mem::take(&mut self.prev);
             for p in prev {
-                if std::env::var("FAR_DEBUG").is_ok() && !p.uids.is_empty() && !p.uids.iter().any(|u| now.contains(u)) {
-                    eprintln!("gone {:?} x {:.0} y {:.0} z {:.0} near {}", p.kind, p.x - bx[0], p.y - bx[1], p.z, near_wall(p.x, p.y, p.z));
-                }
-                if !near_wall(p.x, p.y, p.z) {
+                if !p.edge {
                     continue;
                 }
                 let gone = if !p.uids.is_empty() {
@@ -348,9 +341,6 @@ impl Far {
             }
             add.segments(&a0, &b0, &a1, &b1, &[[30.0, 30.0, 52.0]], &[1.0]);
             ring(add, r_mu, [44.0, 40.0, 64.0], 2.0);
-            // the box as the inner tracker volume
-            let r = [(bx[0] * s) as f32, (bx[1] * s) as f32, ((bx[2] - bx[0]) * s) as f32, ((bx[3] - bx[1]) * s) as f32];
-            add.rect([34.0, 40.0, 66.0, 255.0], r, 1.0);
         }
 
         // ---- trails (glow layer)

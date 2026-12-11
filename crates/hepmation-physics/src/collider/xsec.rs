@@ -27,6 +27,20 @@ pub const ISR_KT: f64 = 1.0;
 pub const EE_RANGE: (f64, f64) = (0.6, 500.0);
 pub const PP_RANGE: (f64, f64) = (2.2, 1000.0);
 pub const CUSTOM_RANGE: (f64, f64) = (0.6, 1000.0);
+/// pp on a fixed target: the beam proton's proper velocity stays below the
+/// sim's VMAX_REL (a 4.7 TeV beam), so √s ≤ 90 GeV (SPS 400 GeV: 27.4 GeV)
+pub const PP_FIXED_RANGE: (f64, f64) = (2.2, 90.0);
+
+/// Fixed target: the beam's lab energy (GeV) that gives √s on a target at rest,
+/// both of mass m (GeV): E = (s - 2 m²) / (2 m).
+pub fn fixed_beam_e(rs: f64, m: f64) -> f64 {
+    (rs * rs - 2.0 * m * m) / (2.0 * m)
+}
+
+/// Fixed target: √s of a beam of lab energy e (GeV) on a target at rest.
+pub fn fixed_rs(e: f64, m: f64) -> f64 {
+    (2.0 * m * m + 2.0 * m * e).sqrt()
+}
 
 pub fn sig_mumu() -> f64 {
     4.0 * PI * cpow(ALPHA, 2.0) / 3.0 * GEV2_NB
@@ -124,6 +138,10 @@ pub fn had_q(name: &str) -> (i64, i64, i64) {
         "π⁺" => (FL_U, FL_D, 0),
         "π⁻" => (FL_D, FL_U, 0),
         "π⁰" => (FL_U, FL_U, 0),
+        "K⁺" => (FL_U, FL_S, 0),
+        "K⁻" => (FL_S, FL_U, 0),
+        "K⁰" => (FL_D, FL_S, 0),
+        "K̄⁰" => (FL_S, FL_D, 0),
         "D⁰" => (FL_C, FL_U, 0),
         "D̄⁰" => (FL_U, FL_C, 0),
         "D⁺" => (FL_C, FL_D, 0),
@@ -306,6 +324,31 @@ pub fn res_sigma(e: f64, m: f64, g: f64, gee: f64) -> f64 {
     }
     let s = e * e;
     12.0 * PI / s * m * m * gee * g / (cpow(s - m * m, 2.0) + m * m * g * g) * GEV2_NB
+}
+
+/// Energies for an R scan or its model curve from lo to hi: n even steps plus,
+/// for every resonance of RES inside the range, points across its peak (its
+/// width folded with the beam-energy spread), so that narrow states such as
+/// J/ψ (Γ = 93 keV, a peak about 1 MeV wide) are never stepped over.
+pub fn scan_grid(lo: f64, hi: f64, n: usize, per_peak: usize) -> Vec<f64> {
+    let mut es = if n > 1 { linspace(lo, hi, n) } else { vec![lo] };
+    for (_, m, g, _) in RES {
+        if m < lo || m > hi {
+            continue;
+        }
+        let half = (E_SPREAD * m).max(0.5 * g);
+        let k = per_peak.max(3);
+        for i in 0..k {
+            let x = m + 3.0 * half * (2.0 * i as f64 / (k - 1) as f64 - 1.0);
+            if x > lo && x < hi {
+                es.push(x);
+            }
+        }
+        es.push(m);
+    }
+    es.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    es.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    es
 }
 
 /// SPREAD and H_LL by beam lepton

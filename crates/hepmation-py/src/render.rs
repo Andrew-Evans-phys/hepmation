@@ -3,6 +3,7 @@
 //! back the frame's pixels.
 
 use crate::native::Engine;
+use hepmation_render::camera::Camera;
 use hepmation_render::gpu::{Blend, Gpu, Layer};
 use hepmation_render::hud::Hud;
 use hepmation_render::overlay::{Item, Overlay};
@@ -26,6 +27,32 @@ pub struct Renderer {
 
 use hepmation_render::wgpu;
 
+/// A camera from Python: None (head-on), a preset name, or a dict.
+fn camera_from(val: &Bound<'_, PyAny>) -> PyResult<Camera> {
+    if val.is_none() {
+        return Ok(Camera::FRONT);
+    }
+    if let Ok(name) = val.extract::<String>() {
+        return Camera::preset(&name).ok_or_else(|| {
+            pyo3::exceptions::PyValueError::new_err(format!("unknown camera {name:?}; one of front, beam, top, side, orbit"))
+        });
+    }
+    let d = val.cast::<PyDict>()?;
+    let mut c = Camera::FRONT;
+    for (k, v) in d.iter() {
+        let k: String = k.extract()?;
+        match k.as_str() {
+            "yaw" => c.yaw = v.extract()?,
+            "pitch" => c.pitch = v.extract()?,
+            "persp" => c.persp = v.extract()?,
+            "dist" => c.dist = v.extract()?,
+            "target" => c.target = if v.is_none() { None } else { Some(v.extract::<[f64; 3]>()?) },
+            _ => return Err(pyo3::exceptions::PyKeyError::new_err(k)),
+        }
+    }
+    Ok(c)
+}
+
 #[pymethods]
 impl Renderer {
     #[new]
@@ -40,7 +67,9 @@ impl Renderer {
     }
 
     /// Set view fields: zoom, cam (x, y), kick, aim (x, y, gamma), mouse_w,
-    /// and any Show flag by name (tubes, gluons, halos, ...).
+    /// camera (a preset name: front, beam, top, side, orbit; or a dict with
+    /// yaw, pitch, persp, dist, target), and any Show flag by name (tubes,
+    /// gluons, halos, ...).
     fn set_view(&mut self, kw: &Bound<'_, PyDict>) -> PyResult<()> {
         let v = &mut self.view;
         for (k, val) in kw.iter() {
@@ -51,6 +80,7 @@ impl Renderer {
                 "kick" => v.kick = val.extract()?,
                 "aim" => v.aim = val.extract()?,
                 "mouse_w" => v.mouse_w = val.extract()?,
+                "camera" => v.camera = camera_from(&val)?,
                 f => {
                     let b: bool = val.extract()?;
                     let sh = &mut v.show;
@@ -59,6 +89,7 @@ impl Renderer {
                         "gluons" => sh.gluons = b,
                         "halos" => sh.halos = b,
                         "grid" => sh.grid = b,
+                        "origin" => sh.origin = b,
                         "sea" => sh.sea = b,
                         "bosons" => sh.bosons = b,
                         "quarks" => sh.quarks = b,
@@ -71,6 +102,7 @@ impl Renderer {
                         "flashes" => sh.flashes = b,
                         "bloom" => sh.bloom = b,
                         "letters" => sh.letters = b,
+                        "far" => sh.far = b,
                         "loops" => sh.loops = b,
                         "hud" => sh.hud = b,
                         "ledger" => self.hud.ledger = b,
@@ -141,6 +173,8 @@ impl Renderer {
             self.hud.draw(&mut self.scene, &mut self.gpu, &mut self.stage, &engine.e, self.view.w, self.view.h);
             self.scene.draw_texts(&mut self.gpu, &mut self.stage, &texts);
         }
+        // a user-supplied PDF set is named on every frame, text or not
+        self.hud.draw_pdf_credit(&mut self.scene, &mut self.gpu, &mut self.stage, &engine.e, self.view.w);
         self.stage.flush(&self.gpu);
         let (w, h) = (self.view.w, self.view.h);
         let r = [0.0, 0.0, w as f32, h as f32];

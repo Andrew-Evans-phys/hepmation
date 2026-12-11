@@ -10,7 +10,7 @@ use super::jets;
 use super::lund::{res_items, SIM_PP, W_SOFT};
 use super::shower::rand_perp;
 use super::xsec::{self, ISR_KT};
-use super::{color, cumsum, dot3, fmt_g, linspace, norm3, searchsorted, sign, End, Item, Kind, V4};
+use super::{color, cumsum, dot3, fmt_g, norm3, searchsorted, sign, End, Item, Kind, V4};
 use crate::pymath::{cpow, np_sum, py_sum, pymod};
 use crate::weak::lepdec::remove_leptons;
 use crate::weak::tables::{Tables, FL_B, FL_C, FL_D, FL_S, FL_U, LEPTON_CONJ, LE_EM, LE_EP, LE_MUM, LE_MUP, LE_NU, LE_NUB, LE_NUM,
@@ -284,16 +284,27 @@ impl Collider {
         let e = self.energy(c) * 1000.0;
         let mp = c.lk.bar_m[SB_P as usize];
         let p = (e * e / 4.0 - mp * mp).max(0.0).sqrt();
-        let u = (p / P0_MEV / (mp / MQ_MEV)).min(c.fix.all.get("VMAX_REL"));
+        let vmax = c.fix.all.get("VMAX_REL");
+        let u = (p / P0_MEV / (mp / MQ_MEV)).min(vmax);
+        // fixed target: proton A carries the whole lab momentum, B waits at the vertex
+        let fixed = self.cm_beta(c).is_some();
+        let us = if fixed {
+            let el = xsec::fixed_beam_e(e / 1000.0, mp / 1000.0) * 1000.0;
+            let pl = (el * el - mp * mp).max(0.0).sqrt();
+            [(pl / P0_MEV / (mp / MQ_MEV)).min(vmax), 0.0]
+        } else {
+            [u, -u]
+        };
         let [cx, cy, cz] = self.ip(c);
         let (r, by, bz) = self.aim(c);
         let l = 80.0;
         let mut uids: [Vec<i64>; 2] = [vec![], vec![]];
         for (k, (sgn, oy, oz)) in [(1.0, by / 2.0, bz / 2.0), (-1.0, -by / 2.0, -bz / 2.0)].into_iter().enumerate() {
             let st = c.s.n;
-            self.spawn(c, "p", cx - sgn * l, cy + oy, Some(cz + oz), false);
+            let x0 = if fixed && k == 1 { cx + 4.0 } else { cx - sgn * l };
+            self.spawn(c, "p", x0, cy + oy, Some(cz + oz), false);
             for i in st..c.s.n {
-                c.s.vx[i] = sgn * u;
+                c.s.vx[i] = us[k];
                 c.s.vy[i] = 0.0;
                 c.s.vz[i] = 0.0;
                 uids[k].push(c.s.uid[i]);
@@ -334,7 +345,13 @@ impl Collider {
         if let Some(s) = pp.sep {
             if s > 0.0 && 0.0 >= sep {
                 self.pp = None;
-                self.pp_interact(c, &a, &b, pp.e, pp.b, true, "pp");
+                let lab = if self.cm_beta(c).is_some() {
+                    let m = c.lk.bar_m[SB_P as usize] / 1000.0;
+                    format!("p ({} GeV beam) on p at rest, √s", fmt_g(xsec::fixed_beam_e(pp.e, m), 4))
+                } else {
+                    "pp".to_string()
+                };
+                self.pp_interact(c, &a, &b, pp.e, pp.b, true, &lab);
                 return;
             }
         }
@@ -349,11 +366,39 @@ impl Collider {
         let mut hard = None;
         let jet_pt = c.p.jet_pt.max(1.0);
         if hard_ok && bimp < rx && c.np.random() < c.p.pp_hard {
-            hard = if c.p.pp_proc as i64 == 5 {
-                self.jet_pp(c, a, b, e, jet_pt).map(|t| ("jets", t))
-            } else {
-                self.hard_pp(c, a, b, e)
+            hard = match c.p.pp_proc as i64 {
+                5 => self.jet_pp(c, a, b, e, jet_pt).map(|t| ("jets", t)),
+                6 => {
+                    // the trigger keeps the ticked hard processes, each as
+                    // often as its cross section says
+                    let mask = c.p.pp_trig as i64;
+                    let pr = hard::processes(e);
+                    let ew: Vec<&'static str> = pr
+                        .iter()
+                        .filter(|p| p.1 > 0.0 && mask & trig_bit(p.0) != 0)
+                        .map(|p| p.0)
+                        .collect();
+                    let s_ew: f64 = pr.iter().filter(|p| ew.contains(&p.0)).map(|p| p.1).sum();
+                    let s_j = if mask & 1 != 0 { jets::sigma(e, jet_pt) } else { 0.0 };
+                    if s_j + s_ew <= 0.0 {
+                        None
+                    } else if c.np.random() * (s_j + s_ew) < s_j {
+                        self.jet_pp(c, a, b, e, jet_pt).map(|t| ("jets", t))
+                    } else {
+                        self.hard_pp_only(c, a, b, e, Some(&ew))
+                    }
+                }
+                _ => self.hard_pp(c, a, b, e),
             };
+        }
+        // W, Z, H and t t̄ at their real rate, σ / σ_inel (about one W in 10⁶
+        // collisions at 1 TeV): real physics, rare as in nature
+        if hard.is_none() && hard_ok && bimp < rx && c.p.jets > 0.5 {
+            let s_ew: f64 = hard::processes(e).iter().map(|p| p.1).sum();
+            let f = s_ew / hard::sigma_inel(e);
+            if f > 0.0 && c.np.random() < f {
+                hard = self.hard_pp_only(c, a, b, e, None);
+            }
         }
         // QCD jets at their real rate: σ(p⊥ > jetPt) / σ_inel of the collisions
         if hard.is_none() && hard_ok && bimp < rx && c.p.jets > 0.5 {
@@ -627,7 +672,6 @@ impl Collider {
     /// A hard parton collision between protons A (moving +x) and B: a W, Z,
     /// H or t t-bar at the vertex, the remnants fly on.
     pub fn hard_pp(&mut self, c: &mut Ctx, a: &[usize], b: &[usize], e: f64) -> Option<(&'static str, String)> {
-        let d = c.p.d;
         let only: Option<&[&str]> = match c.p.pp_proc as i64 {
             1 => Some(&["W⁺", "W⁻"]),
             2 => Some(&["Z"]),
@@ -635,12 +679,22 @@ impl Collider {
             4 => Some(&["tt"]),
             _ => None,
         };
+        self.hard_pp_only(c, a, b, e, only)
+    }
+
+    /// hard_pp with the processes to draw from (None: all, by cross section).
+    pub fn hard_pp_only(&mut self, c: &mut Ctx, a: &[usize], b: &[usize], e: f64, only: Option<&[&str]>)
+        -> Option<(&'static str, String)> {
+        let d = c.p.d;
         let (name, p1, p2, x1, x2, sig) = hard::sample(&mut c.np, e, only)?;
         self.roots.clear();
         self.arena.clear();
         self.dpar = None;
         let eb = e / 2.0 * 1000.0;
         let mut ph: V4 = [(x1 + x2) * eb, (x1 - x2) * eb, 0.0, 0.0];
+        if let Some(bc) = self.cm_beta(c) {
+            ph = crate::weak::exec::boost4(&ph, &bc);
+        }
         let beta = [ph[1] / ph[0], ph[2] / ph[0], ph[3] / ph[0]];
         let (items, text);
         if name == "tt" {
@@ -685,8 +739,9 @@ impl Collider {
             }
             rest[k] = u;
         }
-        let val1 = hard::is_valence(&mut c.np, p1, x1);
-        let val2 = hard::is_valence(&mut c.np, p2, x2);
+        let q2 = x1 * x2 * e * e;
+        let val1 = hard::is_valence(&mut c.np, p1, x1, q2);
+        let val2 = hard::is_valence(&mut c.np, p2, x2, q2);
         let mut rem: Vec<usize> = a.iter().chain(b.iter()).cloned().collect();
         if p1 == Parton::G && p2 == Parton::G {
             let ia = a[(c.np.random() * 3.0) as usize % 3];
@@ -852,6 +907,43 @@ impl Collider {
 
     /// One quark of each hadron changes partners (soft color exchange).
     pub fn exchange(&mut self, c: &mut Ctx, a: &[usize], b: &[usize]) -> bool {
+        // fixed target: the exchange is made in the center of mass (where the
+        // two protons meet head on, as in a collider) and the new strings are
+        // boosted back into the box
+        let Some(bc) = self.cm_beta(c) else { return self.exchange_here(c, a, b) };
+        let ab: Vec<usize> = a.iter().chain(b.iter()).cloned().collect();
+        let lab_v = save_vel(c, &ab);
+        let e_lab = c.group_energy(&[a.to_vec(), b.to_vec()]);
+        let back = [-bc[0], -bc[1], -bc[2]];
+        let ba = boost_group(c, a, &back);
+        let bb = ba && boost_group(c, b, &back);
+        if !(ba && bb) || !self.exchange_here(c, a, b) {
+            restore_vel(c, &ab, &lab_v);
+            return false;
+        }
+        c.pack();
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for &i in &ab {
+            let h = c.s.hg[i];
+            if h >= 0 && !groups.iter().any(|g| c.s.hg[g[0]] == h) {
+                groups.push(c.group_of_hg(h));
+            }
+        }
+        for g in &groups {
+            boost_group(c, g, &bc);
+        }
+        // the sim's hadrons boost their rest energy but not their excitation,
+        // so the box energy is put back exactly
+        for _ in 0..4 {
+            let de = e_lab - c.group_energy(&groups);
+            if de.abs() < 0.01 || !c.give_energy(&ab, de / E0_MEV) {
+                break;
+            }
+        }
+        true
+    }
+
+    fn exchange_here(&mut self, c: &mut Ctx, a: &[usize], b: &[usize]) -> bool {
         let e0 = c.group_energy(&[a.to_vec(), b.to_vec()]);
         let (ia, ib);
         if a.len() == 3 && b.len() == 3 && c.s.a[a[0]] == c.s.a[b[0]] {
@@ -1239,7 +1331,7 @@ impl Collider {
     /// R at npts energies from Poisson-drawn hadronic counts (no fragmentation).
     pub fn run_scan(&mut self, c: &mut Ctx, lo: f64, hi: f64, npts: usize, n_ref: f64) {
         let mut pts = Vec::new();
-        for e in linspace(lo, hi, npts) {
+        for e in xsec::scan_grid(lo, hi, npts, 9) {
             let (had, _, qed) = xsec::ee_rates(e);
             if qed <= 0.0 {
                 continue;
@@ -1250,6 +1342,34 @@ impl Collider {
         }
         self.scan = Some((lo, hi, pts));
     }
+}
+
+/// Lorentz-boost the quarks ii by velocity beta (units of c): every quark's
+/// proper velocity is boosted, which boosts each hadron's motion and keeps its
+/// inside as it was. Fails (changing nothing) past the sim's speed limit.
+pub fn boost_group(c: &mut Ctx, ii: &[usize], beta: &[f64; 3]) -> bool {
+    use crate::inertia::boost_u;
+    let b2 = beta[0] * beta[0] + beta[1] * beta[1] + beta[2] * beta[2];
+    if b2 < 1e-30 {
+        return true;
+    }
+    let g = 1.0 / (1.0 - b2).sqrt();
+    // the frame's proper velocity, in the sim's units (C_LIGHT)
+    let w = [g * beta[0] * C_LIGHT, g * beta[1] * C_LIGHT, g * beta[2] * C_LIGHT];
+    let vmax = c.fix.all.get("VMAX_REL");
+    let mut out = Vec::with_capacity(ii.len());
+    for &i in ii {
+        // sgn −1: into the box frame from a frame moving with w
+        let (x, y, z) = boost_u(c.s.vx[i], c.s.vy[i], c.s.vz[i], w[0], w[1], w[2], g, -1.0);
+        if x.abs() > vmax || y.abs() > vmax || z.abs() > vmax {
+            return false;
+        }
+        out.push((x, y, if c.p.d > 0.0 { z } else { 0.0 }));
+    }
+    for (k, &i) in ii.iter().enumerate() {
+        (c.s.vx[i], c.s.vy[i], c.s.vz[i]) = out[k];
+    }
+    true
 }
 
 fn save_vel(c: &Ctx, ii: &[usize]) -> Vec<[f64; 3]> {
@@ -1285,3 +1405,14 @@ pub fn remove_photon(c: &mut Ctx, k: usize) {
     c.ph.n = m as i64 - 1;
 }
 
+
+/// The ppTrig bit of a hard process of hard::processes.
+pub fn trig_bit(name: &str) -> i64 {
+    match name {
+        "W⁺" | "W⁻" => 2,
+        "Z" => 4,
+        "H" => 8,
+        "tt" => 16,
+        _ => 0,
+    }
+}
