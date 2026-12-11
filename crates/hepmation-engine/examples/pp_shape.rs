@@ -17,7 +17,9 @@ fn main() {
     let seed = arg(4, 1.0) as u64;
     let hard = arg(5, 0.0);
     let mut kv: Vec<(String, f64)> = vec![("colMode".into(), mode), ("colE".into(), rs), ("colAuto".into(), 0.0), ("ppHard".into(), hard),
-        ("ppProc".into(), arg(6, 0.0)), ("jetPt".into(), arg(7, 5.0)), ("jets".into(), arg(8, 1.0))];
+        ("ppProc".into(), arg(6, 0.0)), ("jetPt".into(), arg(7, 5.0)), ("jets".into(), arg(8, 1.0)),
+        // collision IDs reseed every event from the clock; validation runs must repeat
+        ("eventIds".into(), 0.0)];
     // further arguments: key=value parameters (e.g. colFixed=1)
     for s in a.iter().skip(9) {
         if let Some((k, v)) = s.split_once('=') {

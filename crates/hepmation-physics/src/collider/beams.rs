@@ -312,6 +312,7 @@ impl Collider {
         }
         self.pp = Some(Pp { uids, b: r, sep: None, t0: c.t, e: self.energy(c) });
         c.dirty = true;
+        warm_pp_tables(self.energy(c), c.p.jet_pt.max(1.0));
         true
     }
 
@@ -1416,3 +1417,20 @@ pub fn trig_bit(name: &str) -> i64 {
         _ => 0,
     }
 }
+
+/// Builds, on a background thread, the cross-section tables that the collision
+/// of the protons just fired will read: the PDF set, the W/Z/H/tt processes,
+/// the QCD 2 → 2 jet table and the MPI table at this √s. The first collision
+/// at a new energy took ~1 s to build them inside one step (a visible freeze);
+/// the protons now fly for ~2 s while they are built. Each table is a pure
+/// function of √s, the cuts and the PDF set (its own fixed random numbers),
+/// and the caches fill each entry once, so the physics is unchanged.
+pub fn warm_pp_tables(e: f64, jet_pt: f64) {
+    let _ = std::thread::Builder::new().name("pp-tables".into()).spawn(move || {
+        let _ = crate::pdf::active();
+        let _ = hard::processes(e);
+        let _ = jets::sigma(e, jet_pt);
+        let _ = super::mpi::mean_n(e, 0.0, 1.0);
+    });
+}
+

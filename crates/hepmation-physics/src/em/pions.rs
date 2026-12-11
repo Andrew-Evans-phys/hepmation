@@ -372,6 +372,51 @@ pub fn classify_groups(e: &Env, s: &St, ncl: usize, lb: &mut Labels) {
     }
 }
 
+/// Every pair (i, j), i < j, whose cells touch in a periodic grid of cells at
+/// least rmin wide (an axis with fewer than 3 cells uses one; depth <= 0 is
+/// flat): the same pairs as Cells3, so every pair closer than rmin is in it.
+/// Only the occupied cells are stored, so the cost follows the particle count,
+/// not the box volume (a big collider box has ~10^5 cells and a few quarks).
+fn near_pairs(x: &[f64], y: &[f64], z: &[f64], w: f64, h: f64, d: f64, rmin: f64) -> Vec<(usize, usize)> {
+    let n = x.len();
+    let count = |l: f64| {
+        let k = if l > 0.0 { crate::pymath::pyfloordiv(l, rmin) as i64 } else { 1 };
+        if k < 3 { 1usize } else { k as usize }
+    };
+    let nc = [count(w), count(h), count(d)];
+    let cw = [w / nc[0] as f64, h / nc[1] as f64, if d > 0.0 { d / nc[2] as f64 } else { 1.0 }];
+    let flat = d <= 0.0;
+    let cell = |i: usize| -> [i64; 3] {
+        [((x[i] / cw[0]) as i64).clamp(0, nc[0] as i64 - 1), ((y[i] / cw[1]) as i64).clamp(0, nc[1] as i64 - 1),
+         if flat { 0 } else { ((z[i] / cw[2]) as i64).clamp(0, nc[2] as i64 - 1) }]
+    };
+    let key = |c: [i64; 3]| ((c[2] as u64 * nc[1] as u64 + c[1] as u64) * nc[0] as u64) + c[0] as u64;
+    let mut occ: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::with_capacity(n);
+    let cs: Vec<[i64; 3]> = (0..n).map(cell).collect();
+    for (i, &c) in cs.iter().enumerate() {
+        occ.entry(key(c)).or_default().push(i);
+    }
+    let r = |k: usize| if k >= 3 { 1i64 } else { 0 };
+    let (rx, ry, rz) = (r(nc[0]), r(nc[1]), r(nc[2]));
+    let mut pairs = Vec::new();
+    for i in 0..n {
+        let c = cs[i];
+        for oz in -rz..=rz {
+            let zz = (c[2] + oz).rem_euclid(nc[2] as i64);
+            for oy in -ry..=ry {
+                let yy = (c[1] + oy).rem_euclid(nc[1] as i64);
+                for ox in -rx..=rx {
+                    let xx = (c[0] + ox).rem_euclid(nc[0] as i64);
+                    if let Some(js) = occ.get(&key([xx, yy, zz])) {
+                        pairs.extend(js.iter().filter(|&&j| j > i).map(|&j| (i, j)));
+                    }
+                }
+            }
+        }
+    }
+    pairs
+}
+
 /// kernels.classify_kernel: particles closer than rbond are linked (union
 /// find); groups are numbered by their lowest member. Returns the count.
 pub fn classify(e: &Env, s: &St, rbond: f64, lb: &mut Labels) -> usize {
@@ -385,17 +430,8 @@ pub fn classify(e: &Env, s: &St, rbond: f64, lb: &mut Labels) -> usize {
         }
         i
     }
-    let mut cells = crate::cells::Cells3::default();
-    cells.build(&s.x[..n], &s.y[..n], &s.z[..n], w, h, d, rbond);
+    let pairs = near_pairs(&s.x[..n], &s.y[..n], &s.z[..n], w, h, d, rbond);
     let rb2 = rbond * rbond;
-    let mut pairs = Vec::new();
-    for i in 0..n {
-        cells.for_each_near(i, |j| {
-            if j > i {
-                pairs.push((i, j))
-            }
-        });
-    }
     for (i, j) in pairs {
         let dx = crate::pymath::wrap(s.x[j] - s.x[i], w);
         let dy = crate::pymath::wrap(s.y[j] - s.y[i], h);
@@ -1459,5 +1495,39 @@ impl C {
     /// before the force section resets it).
     fn lam_pi_ex(&self) -> f64 {
         10.0
+    }
+}
+
+#[cfg(test)]
+mod near_pairs_tests {
+    use super::near_pairs;
+    use crate::pymath::{wrap, wrapz};
+
+    /// near_pairs holds every pair closer than rmin (periodic), in flat and
+    /// 3-D boxes, big boxes and boxes with fewer than 3 cells on an axis.
+    #[test]
+    fn finds_every_close_pair() {
+        let mut st: u64 = 12345;
+        let mut rnd = move || {
+            st ^= st << 13;
+            st ^= st >> 7;
+            st ^= st << 17;
+            (st >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for &(w, h, d, n) in &[(2400.0, 1848.0, 780.0, 300), (800.0, 520.0, 0.0, 400), (50.0, 900.0, 30.0, 200), (60.0, 60.0, 60.0, 80)] {
+            let r = 20.0;
+            let x: Vec<f64> = (0..n).map(|_| rnd() * w).collect();
+            let y: Vec<f64> = (0..n).map(|_| rnd() * h).collect();
+            let z: Vec<f64> = (0..n).map(|_| if d > 0.0 { rnd() * d } else { 0.0 }).collect();
+            let got: std::collections::HashSet<(usize, usize)> = near_pairs(&x, &y, &z, w, h, d, r).into_iter().collect();
+            for i in 0..n {
+                for j in i + 1..n {
+                    let (dx, dy, dz) = (wrap(x[j] - x[i], w), wrap(y[j] - y[i], h), wrapz(z[j] - z[i], d));
+                    if dx * dx + dy * dy + dz * dz < r * r {
+                        assert!(got.contains(&(i, j)), "missed pair {i} {j} in box {w}x{h}x{d}");
+                    }
+                }
+            }
+        }
     }
 }

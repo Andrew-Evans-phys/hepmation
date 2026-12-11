@@ -1159,7 +1159,10 @@ pairs (u, d, s, c, b and gluons, the active densities at Q = p⊥, frozen below 
 color-averaged |M|² (Ellis, Stirling and Webber, table 7.1; 1/2 for identical final
 partons) and the collider's αs at the scale p⊥. The cross
 section above a p⊥ cut (`jetPt`, 5 GeV by default) is integrated once per √s and cut by
-Monte Carlo; for p⊥ > 5 GeV it is 0.88 mb at 546 GeV and 1.9 mb at 900 GeV, 2 to 4% of the
+Monte Carlo (this table, the multiparton-interaction table and the W, Z, H and t t̄ cross
+sections are built on a background thread as soon as the protons are fired, so the
+collision itself never waits on them; each is a fixed function of √s, the cuts and the
+parton densities, so the result does not depend on when it is built); for p⊥ > 5 GeV it is 0.88 mb at 546 GeV and 1.9 mb at 900 GeV, 2 to 4% of the
 inelastic cross section (p⊥ > 2 GeV would exceed it at 900 GeV: that is where multiparton
 interactions take over). Jets come two ways: with the trigger (`ppHard` and the "QCD jets"
 process) every triggered collision is a hard scatter above the cut, and with "jets at
