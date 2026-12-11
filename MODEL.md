@@ -1655,3 +1655,11 @@ What is drawn is chosen to show the physics; nothing drawn changes it.
   infinity around the eye, which turns with the camera but does not pan or zoom, with the
   ±x, ±z, up and down directions labeled where they meet the sky. The Origin toggle
   (key O) draws a small x, y (up), z axis marker at the box center in any view.
+- **Far zoom.** The wheel zooms out past the whole box (down to 0.04x), the box staying
+  centered. Below 1 pixel per fm each hadron and charged lepton is drawn as one ball in
+  the quark-icon look (faint halo, solid disc in the species color) with its name inside
+  in dark ink, as Letters mode labels quarks (a bar over the letter for antiparticles);
+  loose quarks and photons are small dots, and quark icons, rings, strings inside
+  hadrons and gluon curls are skipped. Products that leave through the walls keep flying
+  beyond the box in a straight line (drawing only). The Display toggle "Far balls" turns
+  this off.

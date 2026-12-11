@@ -102,6 +102,7 @@ impl Renderer {
                         "flashes" => sh.flashes = b,
                         "bloom" => sh.bloom = b,
                         "letters" => sh.letters = b,
+                        "far" => sh.far = b,
                         "loops" => sh.loops = b,
                         "hud" => sh.hud = b,
                         "ledger" => self.hud.ledger = b,

@@ -63,7 +63,7 @@ PRESETS = [p[0] for p in DATA['presets']]
 
 # display layers the renderer knows (others, such as trails, are ignored)
 LAYERS = ('tubes gluons halos grid sea bosons quarks photons leptons neutrinos virtual pions atoms '
-          'flashes bloom letters loops hud ledger decays').split()
+          'flashes bloom letters loops hud ledger decays far').split()
 
 
 def ease_fn(e):

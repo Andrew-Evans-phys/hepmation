@@ -33,6 +33,8 @@ pub struct Show {
     pub letters: bool,
     pub loops: bool,
     pub hud: bool,
+    /// far-zoom look: below FAR_PXFM each hadron is one labeled ball
+    pub far: bool,
     /// a small x/y/z axis marker at the box center
     pub origin: bool,
 }
@@ -41,7 +43,7 @@ impl Default for Show {
     fn default() -> Self {
         Show { tubes: true, gluons: true, halos: true, grid: false, sea: true, bosons: true, quarks: true,
                photons: true, leptons: true, neutrinos: true, virtual_: true, pions: true, atoms: true, flashes: true,
-               bloom: true, letters: false, loops: true, hud: true, origin: false }
+               bloom: true, letters: false, loops: true, hud: true, origin: false, far: true }
     }
 }
 
@@ -89,16 +91,28 @@ pub struct Scene {
     bow_rng: Pcg64,
     swap_memo: HashMap<(i64, i64, i64, i64, i64), f64>,
     texts: HashMap<(String, u32, i64), Image>,
+    far: crate::far::Far,
 }
 
 impl Default for Scene {
     fn default() -> Self {
-        Scene { sprites: Sprites::default(), bow_rng: Pcg64::new(7), swap_memo: HashMap::new(), texts: HashMap::new() }
+        Scene { sprites: Sprites::default(), bow_rng: Pcg64::new(7), swap_memo: HashMap::new(), texts: HashMap::new(),
+               far: Default::default() }
     }
 }
 
 /// a wrap length that never wraps (turned cameras draw the unwrapped scene)
 const NOWRAP: f64 = 1e12;
+
+/// Zoomed out past the whole box (zoom < 1): the shift (plane units) that
+/// keeps the box (front view) or the camera target in the middle of the stage.
+pub fn out_off(v: &View, w: f64, h: f64) -> (f64, f64) {
+    if v.zoom >= 1.0 {
+        return (0.0, 0.0);
+    }
+    let s = v.w as f64 / w * v.zoom;
+    (0.5 * (v.w as f64 / s - w), 0.5 * (v.h as f64 / s - h))
+}
 
 fn wrap_h(d: f64, l: f64) -> f64 {
     // (d + L/2) % L - L/2 (Python modulo)
@@ -192,7 +206,8 @@ impl Ctx<'_> {
     /// plane point -> view (pan and zoom)
     fn to_view(&self, x: f64, y: f64) -> (f64, f64) {
         if self.v.zoom <= 1.0 {
-            return (x, y);
+            let (ox, oy) = out_off(self.v, self.bw, self.bh);
+            return (x + ox, y + oy);
         }
         if self.pj.is_some() {
             return (x - self.v.cam.0, y - self.v.cam.1);
@@ -223,10 +238,12 @@ impl Ctx<'_> {
     }
     /// a view position back into the periodic box (front view only)
     fn modx(&self, x: f64) -> f64 {
-        if self.pj.is_some() { x } else { x.rem_euclid(self.w) }
+        let o = out_off(self.v, self.bw, self.bh).0;
+        if self.pj.is_some() { x } else { (x - o).rem_euclid(self.w) + o }
     }
     fn mody(&self, y: f64) -> f64 {
-        if self.pj.is_some() { y } else { y.rem_euclid(self.h) }
+        let o = out_off(self.v, self.bw, self.bh).1;
+        if self.pj.is_some() { y } else { (y - o).rem_euclid(self.h) + o }
     }
 }
 
@@ -293,8 +310,10 @@ impl Scene {
             }
         }
         let n = wd.n;
+        let far = v.show.far && s / k("L0_FM") < crate::far::FAR_PXFM;
+        let near = !far;
         // hadron halos
-        if v.show.halos && wd.class_n == n as i64 && wd.cl.n > 0 {
+        if near && v.show.halos && wd.class_n == n as i64 && wd.cl.n > 0 {
             let (cx, cy, rad) = halo_geometry(&c, &wd.cl.label, &wd.cl.first, wd.cl.n);
             let kinds = &wd.cl.kinds[..wd.cl.n];
             let kmulti = k("K_MULTI") as i64;
@@ -313,7 +332,7 @@ impl Scene {
             gl_halos(st, add, &c, &show_k, kinds, &cx, &cy, &rad, lw);
         }
         // nucleon-level rings
-        if v.show.halos && c.flav && wd.class_n == n as i64 && wd.ncl_n.n > 0 {
+        if near && v.show.halos && c.flav && wd.class_n == n as i64 && wd.ncl_n.n > 0 {
             let nb = &wd.ncl_n;
             let (cx, cy, rad) = halo_geometry(&c, &nb.label, &nb.first, nb.n);
             let (kb, ka, km) = (k("K_BARYON") as i64, k("K_ANTIBARYON") as i64, k("K_MESON") as i64);
@@ -323,24 +342,28 @@ impl Scene {
         // exchanged pions in flight
         let mut pv_items: Vec<(Image, f32, f32)> = Vec::new();
         let pn = wd.pv.n as usize;
-        if c.flav && pn > 0 && v.show.pions {
+        if near && c.flav && pn > 0 && v.show.pions {
             self.pion_pairs(add, &c, &mut pv_items);
         }
         if v.show.tubes && c.strings && n > 0 {
-            draw_hadron_strings(add, &c);
+            if near {
+                draw_hadron_strings(add, &c);
+            }
             if !wd.bonds.is_empty() {
                 draw_kinks(add, &c);
             }
         }
-        if wd.ph.n > 0 && v.show.photons {
+        if near && wd.ph.n > 0 && v.show.photons {
             draw_photons(add, &c);
         }
-        if !wd.vg.is_empty() && v.show.virtual_ && v.show.loops {
+        if near && !wd.vg.is_empty() && v.show.virtual_ && v.show.loops {
             draw_virtual(add, &c);
         }
         let mut lep_items: Vec<(Image, f32, f32, f64)> = Vec::new();
-        self.leptons(add, &c, &mut lep_items);
-        if c.strings {
+        if near {
+            self.leptons(add, &c, &mut lep_items);
+        }
+        if near && c.strings {
             self.draw_atoms(gpu, add, &c, v.show.atoms, v.show.photons);
         }
         draw_arrow(add, &c);
@@ -374,15 +397,24 @@ impl Scene {
             add.rings(&xs, &ys, &rs, &cs, pyround(1.2 * ls).max(1) as f32, 0.0, false);
         }
         st.add_layer(gpu, add);
+        if far {
+            add.fill(gpu, [0.0; 3]);
+            let items = far_items(&c);
+            let sty = crate::far::Style { balls: true, ..Default::default() };
+            let labels = self.far.draw(gpu, st, add, &items, s, wd.t, v.w as f64, v.h as f64, sty);
+            texts.extend(labels.into_iter().map(|l| Text { x: l.x, y: l.y, text: l.text, col: l.col, size: l.size, center: false }));
+        }
         // particles far to near
-        self.particles(gpu, st, &c, pv_items, lep_items);
-        if v.show.sea && v.show.loops && s >= SEA_S && c.strings && n > 0 {
+        if near {
+            self.particles(gpu, st, &c, pv_items, lep_items);
+        }
+        if near && v.show.sea && v.show.loops && s >= SEA_S && c.strings && n > 0 {
             add.fill(gpu, [0.0; 3]);
             if self.draw_sea(gpu, add, &c) {
                 st.add_layer(gpu, add);
             }
         }
-        if v.show.gluons && wd.gl.n > 0 && n > 0 && v.show.quarks {
+        if near && v.show.gluons && wd.gl.n > 0 && n > 0 && v.show.quarks {
             add.fill(gpu, [0.0; 3]);
             let ends = self.draw_swap_curls(st, &c);
             st.add_layer(gpu, add);
@@ -413,7 +445,7 @@ impl Scene {
                                   col: MUTE, size: 13.0, center: false });
             }
         }
-        if v.zoom > 1.0 && v.show.hud {
+        if (v.zoom - 1.0).abs() > 1e-4 && v.show.hud {
             texts.push(Text { x: 14.0, y: v.h as f64 - 38.0,
                               text: format!("zoom x{}  (wheel: zoom, middle-drag: pan, Z: reset)", fmt_g2(v.zoom)),
                               col: MUTE, size: 13.0, center: false });
@@ -432,11 +464,12 @@ impl Scene {
         let zoomed = v.zoom > 1.0;
         let (cx, cy) = v.cam;
         let (mx, my) = (0.08 * w / v.zoom, 0.08 * h / v.zoom);
+        let (ox, oy) = out_off(v, w, h);
         let sx = |a: &[f64]| -> Vec<f64> {
-            if zoomed { a.iter().map(|&x| (x - cx + mx).rem_euclid(w) - mx).collect() } else { a.to_vec() }
+            if zoomed { a.iter().map(|&x| (x - cx + mx).rem_euclid(w) - mx).collect() } else { a.iter().map(|&x| x + ox).collect() }
         };
         let sy = |a: &[f64]| -> Vec<f64> {
-            if zoomed { a.iter().map(|&y| (y - cy + my).rem_euclid(h) - my).collect() } else { a.to_vec() }
+            if zoomed { a.iter().map(|&y| (y - cy + my).rem_euclid(h) - my).collect() } else { a.iter().map(|&y| y + oy).collect() }
         };
         let nucx: Vec<f64> = e.atoms.nuc.iter().map(|n| n.0).collect();
         let nucy: Vec<f64> = e.atoms.nuc.iter().map(|n| n.1).collect();
@@ -477,7 +510,12 @@ impl Scene {
         let n = wd.n;
         let (m, q, pn, nf) = (wd.lep.n as usize, wd.ph.n as usize, wd.pv.n as usize, wd.fx.n as usize);
         let zmid = 0.5 * wd.p.0.get("D").copied().unwrap_or(0.0);
-        let (cx, cy) = if v.zoom > 1.0 { v.cam } else { (0.0, 0.0) };
+        let (cx, cy) = if v.zoom > 1.0 {
+            v.cam
+        } else {
+            let (ox, oy) = out_off(v, wd.p.at("W"), wd.p.at("H"));
+            (-ox, -oy)
+        };
         let mut f = Frame { x: vec![], y: vec![], lx: vec![], ly: vec![], phx: vec![], phy: vec![], pvx0: vec![], pvy0: vec![],
                             pvx1: vec![], pvy1: vec![], fxx: vec![], fxy: vec![], nucx: vec![], nucy: vec![], apx: vec![],
                             apy: vec![], vg: vec![], z: vec![], lz: vec![], phz: vec![], lv: vec![], php: vec![] };
@@ -534,7 +572,12 @@ impl Scene {
             .find(|m| m * unit * c.s >= 45.0) else { return None };
         let g = step * unit;
         let (sw, sh) = (c.v.w as f64, c.v.h as f64);
-        let (wx0, wy0) = if c.v.zoom <= 1.0 { (0.0, 0.0) } else { c.v.cam };
+        let (wx0, wy0) = if c.v.zoom <= 1.0 {
+            let (ox, oy) = out_off(c.v, c.bw, c.bh);
+            (-ox, -oy)
+        } else {
+            c.v.cam
+        };
         for (axis, w0, npx) in [(0, wx0, sw), (1, wy0, sh)] {
             let mut vv = (w0 / g).ceil() * g;
             while (vv - w0) * c.s <= npx {
@@ -1092,6 +1135,12 @@ fn gl_halos(st: &mut Layer, add: &mut Layer, c: &Ctx, show_k: &[bool], kinds: &[
 }
 
 fn ring_color(bar: bool, sb: i64) -> Rgb {
+    scaled(species_col(bar, sb), if bar { 0.55 } else { 0.8 })
+}
+
+/// A hadron's color by species (baryons: p white, n blue, Δ pink, strange
+/// green, charm orange, bottom rose; mesons: π, ρ colors, then by flavor).
+fn species_col(bar: bool, sb: i64) -> Rgb {
     if bar {
         let hv = table("BAR_HV");
         let sb = sb.clamp(0, hv.len() as i64 - 1);
@@ -1107,7 +1156,7 @@ fn ring_color(bar: bool, sb: i64) -> Rgb {
         } else {
             STRANGE
         };
-        scaled(col, 0.55)
+        col
     } else {
         let hv = table("MES_HV");
         let sb = sb.clamp(0, hv.len() as i64 - 1);
@@ -1121,7 +1170,7 @@ fn ring_color(bar: bool, sb: i64) -> Rgb {
         } else {
             [200.0, 200.0, 210.0]
         });
-        scaled(col, 0.8)
+        col
     }
 }
 
@@ -1811,4 +1860,121 @@ fn draw_origin(st: &mut Layer, c: &Ctx, texts: &mut Vec<Text>) {
         texts.push(Text { x: ax + 7.0 * ux - 3.5, y: ay + 7.0 * uy - 7.0, text: name.into(), col, size: 12.0, center: false });
     }
     st.circle(c4, [ox as f32, oy as f32], 3.0, 0.0);
+}
+
+/// Everything the far look draws: hadrons (nucleon-level clusters), loose
+/// quarks, leptons and photons, in view units.
+fn far_items(c: &Ctx) -> Vec<crate::far::Item> {
+    use crate::far::{Item, Kind};
+    let wd = &c.e.w;
+    let n = wd.n;
+    let mut out = Vec::new();
+    let (kb, ka, km) = (k("K_BARYON") as i64, k("K_ANTIBARYON") as i64, k("K_MESON") as i64);
+    let q3f = |fl: i64, a: i64| -> i32 { let q = if fl == 0 || fl == 3 { 2 } else { -1 }; if a > 0 { -q } else { q } };
+    let mfl = |fl: i64| -> f64 { [0.33, 0.33, 0.5, 1.5, 4.8][fl.clamp(0, 4) as usize] };
+    let mut done = vec![false; n];
+    // near a wall of the box (world units), where the collider's detector takes products out
+    let (bw, bh, bd) = (c.bw, c.bh, c.d);
+    let edge = |x: f64, y: f64, z: f64| {
+        let m = 45.0;
+        x < m || x > bw - m || y < m || y > bh - m || (bd > 0.0 && (z - 0.5 * bd).abs() > 0.5 * bd - 25.0)
+    };
+    if wd.class_n == n as i64 && wd.ncl_n.n > 0 {
+        let nb = &wd.ncl_n;
+        let (cx, cy, _) = halo_geometry(c, &nb.label, &nb.first, nb.n);
+        let mut mem: Vec<Vec<usize>> = vec![vec![]; nb.n];
+        for i in 0..n {
+            mem[nb.label[i] as usize].push(i);
+        }
+        for l in 0..nb.n {
+            let kd = nb.kinds[l];
+            if kd != kb && kd != ka && kd != km {
+                continue;
+            }
+            let ii = &mem[l];
+            let cnt = ii.len().max(1) as f64;
+            let (mut vx, mut vy, mut vz, mut q3, mut m) = (0.0, 0.0, 0.0, 0, 0.0);
+            let f0 = nb.first[l] as usize;
+            let ed = edge(wd.q.x[f0], wd.q.y[f0], wd.q.z[f0]);
+            for &i in ii {
+                vx += wd.q.vx[i];
+                vy += wd.q.vy[i];
+                vz += wd.q.vz[i];
+                q3 += q3f(wd.q.fl[i], wd.q.a[i]);
+                m += mfl(wd.q.fl[i]);
+                done[i] = true;
+            }
+            let mes = kd == km;
+            if mes && m < 0.7 {
+                m = 0.14;
+            }
+            let name = far_name(c, ii);
+            let v = c.rv([vx / cnt, vy / cnt, vz / cnt]);
+            out.push(Item { x: cx[l], y: cy[l], edge: ed, vx: v[0], vy: v[1], vz: v[2],
+                            kind: if kd == kb { Kind::Baryon } else if kd == ka { Kind::AntiBaryon } else { Kind::Meson },
+                            col: species_col(!mes, nb.sub[l]), q3, m, uids: ii.iter().map(|&i| wd.q.uid[i]).collect(), name });
+        }
+    }
+    for i in 0..n {
+        if done[i] {
+            continue;
+        }
+        let (cc, a) = (wd.q.c[i].clamp(0, 2) as usize, wd.q.a[i]);
+        let v = c.rv([wd.q.vx[i], wd.q.vy[i], wd.q.vz[i]]);
+        out.push(Item { x: c.f.x[i], y: c.f.y[i], edge: edge(wd.q.x[i], wd.q.y[i], wd.q.z[i]), vx: v[0], vy: v[1], vz: v[2],
+                        kind: Kind::Quark(a > 0),
+                        col: if a > 0 { ACOL[cc] } else { COL[cc] }, q3: 0, m: mfl(wd.q.fl[i]), uids: vec![wd.q.uid[i]],
+                        name: String::new() });
+    }
+    let lq = table("LEPTON_Q");
+    for j in 0..wd.lep.n as usize {
+        let kd = wd.lep.k[j];
+        let q = lq[kd as usize];
+        let m = match kd { 4 | 5 => 0.106, 8 | 9 => 1.78, _ => 0.000511 };
+        let neu = q == 0.0;
+        if (neu && !c.v.show.neutrinos) || (!neu && !c.v.show.leptons) {
+            continue;
+        }
+        let v = c.f.lv[j];
+        out.push(Item { x: c.f.lx[j], y: c.f.ly[j], edge: edge(wd.lep.x[j], wd.lep.y[j], wd.lep.z[j]), vx: v[0], vy: v[1], vz: v[2],
+                        kind: if neu { Kind::Neutrino } else { Kind::Lepton }, col: if neu { NEUTRINO } else { lep_col(kd) },
+                        q3: (3.0 * q).round() as i32, m, uids: vec![],
+                        name: if neu { String::new() } else { ["e⁻", "e⁺", "", "", "μ⁻", "μ⁺", "", "", "τ⁻", "τ⁺"].get(kd as usize).unwrap_or(&"").to_string() } });
+    }
+    if c.v.show.photons {
+        let cl = k("C_LIGHT");
+        for j in 0..wd.ph.n as usize {
+            let [px, py, pz] = c.f.php[j];
+            let pm = (px * px + py * py + pz * pz).sqrt().max(1e-9);
+            out.push(Item { x: c.f.phx[j], y: c.f.phy[j], edge: edge(wd.ph.x[j], wd.ph.y[j], wd.ph.z[j]), vx: cl * px / pm, vy: cl * py / pm, vz: cl * pz / pm, kind: Kind::Photon,
+                            col: GAM, q3: 0, m: 0.0, uids: vec![], name: String::new() });
+        }
+    }
+    out
+}
+
+/// Species name of a hadron made of quarks ii (collider hadron_name), "" if unknown.
+fn far_name(c: &Ctx, ii: &[usize]) -> String {
+    use hepmation_physics::collider::col::anti_name;
+    if ii.len() != 2 && ii.len() != 3 {
+        return String::new();
+    }
+    let wd = &c.e.w;
+    let (sp, lk) = hepmation_engine::engine::builtin();
+    let m = [ii[0] as i64, ii[1] as i64, if ii.len() == 3 { ii[2] as i64 } else { -1 }];
+    let kk = lk.species_id(m, &wd.q.a, &wd.q.fl, &wd.q.sp);
+    if kk < 0 {
+        return String::new();
+    }
+    if ii.len() == 2 {
+        if let Some(d) = c.e.dec.as_ref() {
+            let key = wd.q.uid[ii[0]].min(wd.q.uid[ii[1]]);
+            if let Some(&lv) = d.t.tags.get(&key) {
+                return hepmation_physics::weak::levels::LEVELS[lv].name.to_string();
+            }
+        }
+        return sp.mesons[kk as usize].name.clone();
+    }
+    let nm = &sp.baryons[kk as usize].name;
+    if wd.q.a[ii[0]] == 1 { anti_name(nm) } else { nm.clone() }
 }

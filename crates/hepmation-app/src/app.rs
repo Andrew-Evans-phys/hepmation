@@ -15,6 +15,9 @@ use hepmation_render::wgpu;
 use std::time::Instant;
 
 const ZOOM_MAX: f64 = 12.0;
+/// farthest zoom-out (about 0.4 px/fm on a 1280 px stage): past the
+/// whole box the view stays centered, and below 1 px/fm hadrons become balls
+const ZOOM_MIN: f64 = 0.04;
 /// Speed 1 = a step of 0.3 × DT (the old "Time speed" 0.3)
 pub const SPEED_UNIT: f64 = 0.3;
 pub const SPEED_MIN: f64 = 0.01;
@@ -325,11 +328,12 @@ impl HepApp {
     fn to_world(&self, px: f64, py: f64) -> (f64, f64) {
         let s = self.world_scale();
         let (w, h) = (self.e.w.p.at("W"), self.e.w.p.at("H"));
-        let cam = if self.view.zoom > 1.0 { self.view.cam } else { (0.0, 0.0) };
+        let (ox, oy) = hepmation_render::scene::out_off(&self.view, w, h);
+        let cam = if self.view.zoom > 1.0 { self.view.cam } else { (-ox, -oy) };
         if !self.view.camera.is_front() {
             return (cam.0 + px / s, cam.1 + py / s);
         }
-        ((self.view.cam.0 + px / s).rem_euclid(w), (self.view.cam.1 + py / s).rem_euclid(h))
+        ((cam.0 + px / s).rem_euclid(w), (cam.1 + py / s).rem_euclid(h))
     }
 
     fn proj(&self) -> Option<hepmation_render::camera::Proj> {
@@ -395,11 +399,12 @@ impl HepApp {
     }
 
     fn set_zoom(&mut self, z: f64, at: (f64, f64)) {
-        let z = z.clamp(1.0, ZOOM_MAX * self.box_mult);
+        let z = z.clamp(ZOOM_MIN, ZOOM_MAX * self.box_mult);
         let (wx, wy) = self.to_world(at.0, at.1);
         self.view.zoom = z;
         if z <= 1.0001 {
-            self.view.zoom = 1.0;
+            // zoomed out past the whole box: centered, no pan
+            self.view.zoom = if z > 0.9999 { 1.0 } else { z };
             self.view.cam = (0.0, 0.0);
             return;
         }
@@ -1027,7 +1032,7 @@ pub fn slider(ui: &mut egui::Ui, e: &mut Engine, key: &str) {
 
 
 /// The display toggles: (settings key, label, value).
-fn toggles<'a>(sh: &'a mut Show, hd: &'a mut Hud) -> [(&'static str, &'static str, &'a mut bool); 21] {
+fn toggles<'a>(sh: &'a mut Show, hd: &'a mut Hud) -> [(&'static str, &'static str, &'a mut bool); 22] {
     [
         ("tubes", "Tubes", &mut sh.tubes), ("gluons", "Gluons", &mut sh.gluons), ("halos", "Halos", &mut sh.halos),
         ("grid", "Grid", &mut sh.grid), ("sea", "Sea", &mut sh.sea), ("bosons", "Bosons", &mut sh.bosons),
@@ -1035,7 +1040,7 @@ fn toggles<'a>(sh: &'a mut Show, hd: &'a mut Hud) -> [(&'static str, &'static st
         ("neutrinos", "Neutrinos", &mut sh.neutrinos), ("virtual", "Virtual γ", &mut sh.virtual_),
         ("pions", "Pions", &mut sh.pions), ("atoms", "Atoms", &mut sh.atoms), ("flashes", "Flashes", &mut sh.flashes),
         ("bloom", "Glow", &mut sh.bloom), ("letters", "Letters", &mut sh.letters), ("loops", "Loops", &mut sh.loops),
-        ("hud", "HUD", &mut sh.hud), ("origin", "Origin", &mut sh.origin), ("ledger", "Ledger", &mut hd.ledger), ("decays", "Decay list", &mut hd.decays),
+        ("hud", "HUD", &mut sh.hud), ("origin", "Origin", &mut sh.origin), ("far", "Far balls", &mut sh.far), ("ledger", "Ledger", &mut hd.ledger), ("decays", "Decay list", &mut hd.decays),
     ]
 }
 
