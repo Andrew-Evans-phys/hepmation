@@ -45,6 +45,17 @@ pub struct Item {
     pub m: f64,
     /// quark uids (hadrons), empty otherwise
     pub uids: Vec<i64>,
+    /// label (species name), empty: none
+    pub name: String,
+}
+
+/// A label to draw (px, left/top), as Text items for the stage.
+pub struct Label {
+    pub x: f64,
+    pub y: f64,
+    pub text: String,
+    pub col: Rgb,
+    pub size: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -52,6 +63,8 @@ pub struct Style {
     pub trails: bool,
     pub curl: bool,
     pub detector: bool,
+    /// species labels beside the badges
+    pub labels: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -142,7 +155,7 @@ impl Far {
                             let rim_w = (0.22 * r).clamp(0.7, 1.6);
                             if (d - r).abs() < rim_w {
                                 let ang = y.atan2(x);
-                                let on = !dashed || ((ang / std::f64::consts::PI * 4.0).rem_euclid(2.0) < 1.15);
+                                let on = !dashed || ((ang / std::f64::consts::PI * 6.0).rem_euclid(2.0) < 1.2);
                                 if on {
                                     over(mixw(col, 0.35), 1.0);
                                 }
@@ -180,12 +193,12 @@ impl Far {
 
     fn radius(&self, it: &Item, k: f64) -> f64 {
         k * match it.kind {
-            Kind::Baryon | Kind::AntiBaryon => 3.4,
-            Kind::Meson => 2.6,
-            Kind::Quark(_) => 1.5,
-            Kind::Lepton => 2.0,
-            Kind::Neutrino => 1.4,
-            Kind::Photon => 1.6,
+            Kind::Baryon | Kind::AntiBaryon => 7.0,
+            Kind::Meson => 5.4,
+            Kind::Quark(_) => 2.2,
+            Kind::Lepton => 3.6,
+            Kind::Neutrino => 2.2,
+            Kind::Photon => 2.6,
         }
     }
 
@@ -202,7 +215,7 @@ impl Far {
     /// in view units [x0, y0, x1, y1]; d its depth; vw, vh the stage in px.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, gpu: &mut Gpu, st: &mut Layer, add: &mut Layer, items: &[Item], s: f64, t: f64, bx: [f64; 4],
-                d: f64, vw: f64, vh: f64, sty: Style) {
+                d: f64, vw: f64, vh: f64, sty: Style) -> Vec<Label> {
         let k = (vh / 720.0).max(0.6);
         let (cx, cy) = (0.5 * (bx[0] + bx[2]), 0.5 * (bx[1] + bx[3]));
         let half_diag = 0.5 * ((bx[2] - bx[0]).hypot(bx[3] - bx[1]));
@@ -233,8 +246,11 @@ impl Far {
                     !p.uids.iter().any(|u| now.contains(u))
                 } else {
                     let (px, py) = (p.x + p.vx * dt, p.y + p.vy * dt);
-                    let tol = 4.0 + 0.5 * p.vx.hypot(p.vy) * dt;
-                    !items.iter().any(|i| i.kind == p.kind && i.uids.is_empty() && (i.x - px).hypot(i.y - py) < tol)
+                    let tol = 20.0 + 2.0 * p.vx.hypot(p.vy) * dt;
+                    !items.iter().any(|i| {
+                        i.kind == p.kind && i.uids.is_empty() && i.col == p.col
+                            && ((i.x - px).hypot(i.y - py) < tol || (i.x - p.x).hypot(i.y - p.y) < tol)
+                    })
                 };
                 if gone {
                     let cal = matches!(p.kind, Kind::Photon) || (matches!(p.kind, Kind::Lepton) && p.m < 0.01);
@@ -397,6 +413,46 @@ impl Far {
         let (mut ki, mut xs, mut ys) = (vec![], vec![], vec![]);
         let mut all: Vec<(Item, f64, f64)> = items.iter().map(|i| (i.clone(), i.x, i.y)).collect();
         all.extend(self.flyers.iter().filter(|f| f.stop.is_none()).map(|f| (f.it.clone(), f.p.0, f.p.1)));
+        let mut labels = Vec::new();
+        // greedy placement: rarer kinds first, skip labels that would overlap
+        let mut taken: Vec<[f64; 4]> = Vec::new();
+        let fs = (15.0 * k).round();
+        let mut order: Vec<usize> = (0..all.len()).collect();
+        let rank = |it: &Item| match it.kind {
+            Kind::Baryon | Kind::AntiBaryon => 0,
+            Kind::Lepton => 1,
+            Kind::Meson if !it.name.starts_with('π') => 2,
+            Kind::Meson => 3,
+            _ => 4,
+        };
+        order.sort_by_key(|&i| rank(&all[i].0));
+        if sty.labels {
+            // badges are obstacles too
+            for (it, x, y) in &all {
+                let (px, py, r) = (x * s, y * s, 0.9 * self.radius(it, k));
+                taken.push([px - r, py - r, px + r, py + r]);
+            }
+            for &i in &order {
+                let (it, x, y) = &all[i];
+                if it.name.is_empty() {
+                    continue;
+                }
+                let (px, py) = (x * s, y * s);
+                if px < 0.0 || px > vw || py < 0.0 || py > vh {
+                    continue;
+                }
+                let r = self.radius(it, k);
+                let tw = 0.6 * fs * it.name.chars().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).count() as f64 + 2.0;
+                let g = 0.75 * r + 1.0;
+                // right-up, right-down, left-up, left-down
+                let spots = [[px + g, py - g - fs], [px + g, py + g - 0.3 * fs], [px - g - tw, py - g - fs], [px - g - tw, py + g - 0.3 * fs]];
+                let Some(bb) = spots.iter().map(|p| [p[0], p[1], p[0] + tw, p[1] + fs])
+                    .find(|bb| !taken.iter().any(|t| bb[0] < t[2] && bb[2] > t[0] && bb[1] < t[3] && bb[3] > t[1])) else { continue };
+                taken.push(bb);
+                labels.push(Label { x: bb[0] + 1.0, y: bb[1] + 1.0, text: it.name.clone(), col: [0.0; 3], size: fs });
+                labels.push(Label { x: bb[0], y: bb[1], text: it.name.clone(), col: mixw(it.col, 0.35), size: fs });
+            }
+        }
         for (it, x, y) in &all {
             let (px, py) = (x * s, y * s);
             if px < -20.0 || px > vw + 20.0 || py < -20.0 || py > vh + 20.0 {
@@ -419,5 +475,6 @@ impl Far {
             let refs: Vec<&Image> = imgs.iter().collect();
             st.sprites(gpu, &refs, &ki, &xs, &ys, Blend::Alpha, &[1.0]);
         }
+        labels
     }
 }

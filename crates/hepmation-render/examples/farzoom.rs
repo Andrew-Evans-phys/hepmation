@@ -21,13 +21,13 @@ fn main() {
               w as f64 / bw * 10.0);
     let mut gpu = Gpu::headless().unwrap();
     // (name, style, px per fm)
-    let full = Style { trails: true, curl: true, detector: true };
+    let lab = Style { labels: true, ..Default::default() };
     let combos: Vec<(String, Option<Style>, f64)> = vec![
-        ("today_2".into(), None, 2.0),
-        ("badges_2".into(), Some(Style::default()), 2.0),
-        ("trails_2".into(), Some(Style { trails: true, ..Default::default() }), 2.0),
-        ("detector_0.6".into(), Some(full), 0.6),
+        ("B_labels_2.5".into(), Some(lab), 2.5),
+        ("B_labels_1.5".into(), Some(lab), 1.5),
+        ("B_labels_0.8".into(), Some(lab), 0.8),
     ];
+
 
     let mut scenes: Vec<(Scene, View, Layer, Layer, (hepmation_render::wgpu::Texture, hepmation_render::wgpu::TextureView))> =
         combos.iter().map(|(_, sty, pxfm)| {

@@ -336,7 +336,8 @@ impl Scene {
             add.fill(gpu, [0.0; 3]);
             let items = far_items(&c);
             let (ox, oy) = out_off(v, w, h);
-            self.far.draw(gpu, st, add, &items, s, wd.t, [ox, oy, ox + w, oy + h], c.d, v.w as f64, v.h as f64, sty);
+            let labels = self.far.draw(gpu, st, add, &items, s, wd.t, [ox, oy, ox + w, oy + h], c.d, v.w as f64, v.h as f64, sty);
+            texts.extend(labels.into_iter().map(|l| Text { x: l.x, y: l.y, text: l.text, col: l.col, size: l.size, center: false }));
         }
         // particles far to near
         if near {
@@ -1660,9 +1661,10 @@ fn far_items(c: &Ctx) -> Vec<crate::far::Item> {
             if mes && m < 0.7 {
                 m = 0.14;
             }
+            let name = far_name(c, ii);
             out.push(Item { x: cx[l], y: cy[l], z: wd.q.z[nb.first[l] as usize], vx: vx / cnt, vy: vy / cnt, vz: vz / cnt,
                             kind: if kd == kb { Kind::Baryon } else if kd == ka { Kind::AntiBaryon } else { Kind::Meson },
-                            col: species_col(!mes, nb.sub[l]), q3, m, uids: ii.iter().map(|&i| wd.q.uid[i]).collect() });
+                            col: species_col(!mes, nb.sub[l]), q3, m, uids: ii.iter().map(|&i| wd.q.uid[i]).collect(), name });
         }
     }
     for i in 0..n {
@@ -1671,7 +1673,8 @@ fn far_items(c: &Ctx) -> Vec<crate::far::Item> {
         }
         let (cc, a) = (wd.q.c[i].clamp(0, 2) as usize, wd.q.a[i]);
         out.push(Item { x: c.f.x[i], y: c.f.y[i], z: wd.q.z[i], vx: wd.q.vx[i], vy: wd.q.vy[i], vz: wd.q.vz[i], kind: Kind::Quark(a > 0),
-                        col: if a > 0 { ACOL[cc] } else { COL[cc] }, q3: 0, m: mfl(wd.q.fl[i]), uids: vec![wd.q.uid[i]] });
+                        col: if a > 0 { ACOL[cc] } else { COL[cc] }, q3: 0, m: mfl(wd.q.fl[i]), uids: vec![wd.q.uid[i]],
+                        name: String::new() });
     }
     let lq = table("LEPTON_Q");
     for j in 0..wd.lep.n as usize {
@@ -1684,7 +1687,8 @@ fn far_items(c: &Ctx) -> Vec<crate::far::Item> {
         }
         out.push(Item { x: c.f.lx[j], y: c.f.ly[j], z: wd.lep.z[j], vx: wd.lep.vx[j], vy: wd.lep.vy[j], vz: wd.lep.vz[j],
                         kind: if neu { Kind::Neutrino } else { Kind::Lepton }, col: if neu { NEUTRINO } else { lep_col(kd) },
-                        q3: (3.0 * q).round() as i32, m, uids: vec![] });
+                        q3: (3.0 * q).round() as i32, m, uids: vec![],
+                        name: if neu { String::new() } else { ["e⁻", "e⁺", "", "", "μ⁻", "μ⁺", "", "", "τ⁻", "τ⁺"].get(kd as usize).unwrap_or(&"").to_string() } });
     }
     if c.v.show.photons {
         let cl = k("C_LIGHT");
@@ -1692,8 +1696,34 @@ fn far_items(c: &Ctx) -> Vec<crate::far::Item> {
             let (px, py, pz) = (wd.ph.px[j], wd.ph.py[j], wd.ph.pz[j]);
             let pm = (px * px + py * py + pz * pz).sqrt().max(1e-9);
             out.push(Item { x: c.f.phx[j], y: c.f.phy[j], z: wd.ph.z[j], vx: cl * px / pm, vy: cl * py / pm, vz: cl * pz / pm, kind: Kind::Photon,
-                            col: GAM, q3: 0, m: 0.0, uids: vec![] });
+                            col: GAM, q3: 0, m: 0.0, uids: vec![], name: String::new() });
         }
     }
     out
+}
+
+/// Species name of a hadron made of quarks ii (collider hadron_name), "" if unknown.
+fn far_name(c: &Ctx, ii: &[usize]) -> String {
+    use hepmation_physics::collider::col::anti_name;
+    if ii.len() != 2 && ii.len() != 3 {
+        return String::new();
+    }
+    let wd = &c.e.w;
+    let (sp, lk) = hepmation_engine::engine::builtin();
+    let m = [ii[0] as i64, ii[1] as i64, if ii.len() == 3 { ii[2] as i64 } else { -1 }];
+    let kk = lk.species_id(m, &wd.q.a, &wd.q.fl, &wd.q.sp);
+    if kk < 0 {
+        return String::new();
+    }
+    if ii.len() == 2 {
+        if let Some(d) = c.e.dec.as_ref() {
+            let key = wd.q.uid[ii[0]].min(wd.q.uid[ii[1]]);
+            if let Some(&lv) = d.t.tags.get(&key) {
+                return hepmation_physics::weak::levels::LEVELS[lv].name.to_string();
+            }
+        }
+        return sp.mesons[kk as usize].name.clone();
+    }
+    let nm = &sp.baryons[kk as usize].name;
+    if wd.q.a[ii[0]] == 1 { anti_name(nm) } else { nm.clone() }
 }
