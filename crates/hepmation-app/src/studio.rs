@@ -50,6 +50,9 @@ class MyScene(Scene):
         nucleus = self.largest()
         self.camera(center=nucleus, zoom=1.6, over=2.0)
         self.wait(3)
+        self.view('orbit', over=2.0)      # front, beam, top, side, orbit
+        self.orbit(90, over=4.0)
+        self.wait(4)
 "#;
 
 // ------------------------------------------------------------------ worker

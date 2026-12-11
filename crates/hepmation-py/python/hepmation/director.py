@@ -32,6 +32,14 @@ STEPS_PER_SECOND = 360          # sim steps per second of video (6 steps x 60 fp
 SPEED_UNIT = 0.3                # speed 1 = a step of 0.3 x DT (the app's Speed; v0.1.0's time speed 0.3)
 FM = 10.0                       # world units per femtometer
 ZOOM_MAX = 40.0                 # camera zoom: 1 is the app's starting view
+# camera angles (degrees) of the named views, as the app's View menu
+VIEWS = {
+    'front': dict(yaw=0.0, pitch=0.0, persp=False),
+    'beam': dict(yaw=90.0, pitch=0.0, persp=False),
+    'top': dict(yaw=0.0, pitch=90.0, persp=False),
+    'side': dict(yaw=-35.0, pitch=20.0, persp=False),
+    'orbit': dict(yaw=-35.0, pitch=20.0, persp=True),
+}
 
 QUALITY = {                     # name: (width, height, fps, x264 crf, x264 preset)
     'l': (854, 480, 15, 26, 'veryfast'),
@@ -211,11 +219,12 @@ class Stage:
                     self.coolT = None
             e.step(dt)
 
-    def draw(self, zoom, cam, overlay):
-        """One finished frame, RGBA bytes."""
+    def draw(self, zoom, cam, overlay, camera=None):
+        """One finished frame, RGBA bytes. camera: None (head-on) or a dict of
+        yaw, pitch, persp, target (Renderer.set_view)."""
         view = {k: bool(v) for k, v in self.show.items() if k in LAYERS}
         self.r.set_view(dict(zoom=float(zoom), cam=(float(cam[0]), float(cam[1])), kick=None, aim=None,
-                             mouse_w=(-1e4, -1e4), **view))
+                             mouse_w=(-1e4, -1e4), camera=camera, **view))
         return self.r.frame(self.e, True, overlay)
 
 
@@ -328,6 +337,7 @@ class Scene:
         self._texts = []
         self._frozen = False
         self._cam = None
+        self._view = dict(VIEWS['front'])
         self._follow = None
         self._follow_lag = 0.25
         self.load(self.preset, seed=self.seed)
@@ -376,6 +386,7 @@ class Scene:
         self.app.load(preset, seed=seed)
         self.sim.classify()
         self._cam = [0.5 * self.W, 0.5 * self.H, 1.0]
+        self._view = dict(VIEWS['front'])
         self._follow = None
         return self.sim
 
@@ -527,6 +538,54 @@ class Scene:
     def unfollow(self):
         self._follow = None
 
+    def view(self, name=None, yaw=None, pitch=None, perspective=None, over=0.0, ease='smooth'):
+        """Turn the camera. name: 'front' (head-on, the default), 'beam' (down
+        the beam, along x), 'top', 'side' (three-quarter) or 'orbit' (three-
+        quarter with perspective); or set yaw (turn about the vertical, degrees),
+        pitch (tilt, positive looks down from above) and perspective directly.
+        The camera turns about the point it is centered on (camera(center=...)
+        and follow keep working). With over > 0 the turn is animated; yaw takes
+        the short way round."""
+        if name is not None and name not in VIEWS:
+            raise ValueError(f'unknown view {name!r}; one of {", ".join(VIEWS)}')
+        to = dict(VIEWS[name]) if name is not None else dict(self._view)
+        if yaw is not None:
+            to['yaw'] = float(yaw)
+        if pitch is not None:
+            to['pitch'] = max(-90.0, min(90.0, float(pitch)))
+        if perspective is not None:
+            to['persp'] = bool(perspective)
+        y0 = self._view['yaw']
+        to['yaw'] = y0 + ((to['yaw'] - y0 + 180.0) % 360.0 - 180.0)
+        self._turn(to, over, ease)
+
+    def orbit(self, degrees=360.0, over=6.0, ease='linear', pitch=None):
+        """Swing the camera `degrees` about the vertical over `over` seconds
+        (full turns allowed), optionally tilting to `pitch` on the way."""
+        to = dict(self._view)
+        to['yaw'] = self._view['yaw'] + float(degrees)
+        if pitch is not None:
+            to['pitch'] = max(-90.0, min(90.0, float(pitch)))
+        self._turn(to, over, ease)
+
+    def _turn(self, to, over, ease):
+        v0 = dict(self._view)
+
+        def apply(u):
+            for k in ('yaw', 'pitch'):
+                self._view[k] = v0[k] + (to[k] - v0[k]) * u
+            self._view['persp'] = to['persp'] if u >= 0.5 else v0['persp']
+            if u >= 1.0:
+                self._view['yaw'] = (to['yaw'] + 180.0) % 360.0 - 180.0
+
+        if over <= 0:
+            apply(1.0)
+        else:
+            self._anims = [a for a in self._anims if getattr(a, 'is_view', False) is False]
+            tw = _Tween(self.time, over, ease, apply)
+            tw.is_view = True
+            self._anims.append(tw)
+
     # ---- text ----
     def caption(self, text, duration=3.0, size=0.045, pos='bottom', fade=0.4, color=(233, 234, 242)):
         """Text over the video for `duration` seconds (size: fraction of the height)."""
@@ -588,8 +647,16 @@ class Scene:
         # always "zoomed" (by a hair at 1) so the view keeps its wrap offset
         # continuously instead of jumping back to the box origin at zoom 1
         zoom = max(z * self.box, 1.0 + 1e-9)
-        cam = ((cx - 0.5 * W / zoom) % W, (cy - 0.5 * H / zoom) % H)
-        frame = app.draw(zoom, cam, self._overlay())
+        v = self._view
+        if v['yaw'] == 0.0 and v['pitch'] == 0.0 and not v['persp']:
+            cam = ((cx - 0.5 * W / zoom) % W, (cy - 0.5 * H / zoom) % H)
+            camera = None
+        else:
+            # a turned camera looks at the camera center from its angle
+            cam = (0.5 * W * (1.0 - 1.0 / zoom), 0.5 * H * (1.0 - 1.0 / zoom))
+            camera = dict(yaw=v['yaw'], pitch=v['pitch'], persp=v['persp'],
+                          target=(cx % W, cy % H, 0.5 * app.e.get('D', 0.0)))
+        frame = app.draw(zoom, cam, self._overlay(), camera)
         if self.out is not None:
             self.out(frame)
         self.time += 1.0 / self.fps
