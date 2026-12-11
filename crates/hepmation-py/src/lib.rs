@@ -232,6 +232,34 @@ fn beam_labels() -> Vec<&'static str> {
     hepmation_physics::collider::beams::BEAMS.iter().map(|b| b.2).collect()
 }
 
+/// Use an LHAPDF set the user downloaded (its folder, .info or member file)
+/// for the collider's parton densities; returns (name, description,
+/// reference). Pictures made while it is active carry a label naming it.
+#[pyfunction]
+fn load_pdf_set(path: &str) -> PyResult<(String, String, String)> {
+    let p = hepmation_physics::pdf::load_set(std::path::Path::new(path))
+        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    Ok((p.info.name.clone(), p.info.desc.clone(), p.info.reference.clone()))
+}
+
+/// Go back to HEPmation's built-in toy parton densities.
+#[pyfunction]
+fn use_toy_pdf() {
+    hepmation_physics::pdf::use_toy();
+}
+
+/// The label pictures carry while a user PDF set is active (None with the toy).
+#[pyfunction]
+fn pdf_label() -> Option<String> {
+    hepmation_physics::pdf::label()
+}
+
+/// x f(x, Q) of PDG id pid (21 the gluon) from the active densities.
+#[pyfunction]
+fn pdf_xfx(pid: i32, x: f64, q: f64) -> f64 {
+    hepmation_physics::pdf::active().xfx(pid, x, q * q)
+}
+
 #[pymodule]
 #[pyo3(name = "_native")]
 fn hepmation(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -251,5 +279,9 @@ fn hepmation(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(species, m)?)?;
     m.add_function(wrap_pyfunction!(beam_labels, m)?)?;
     m.add_function(wrap_pyfunction!(collider::collider_gen, m)?)?;
+    m.add_function(wrap_pyfunction!(load_pdf_set, m)?)?;
+    m.add_function(wrap_pyfunction!(use_toy_pdf, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_label, m)?)?;
+    m.add_function(wrap_pyfunction!(pdf_xfx, m)?)?;
     Ok(())
 }

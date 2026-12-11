@@ -247,6 +247,8 @@ pub struct Studio {
     exp: Export,
     status: Option<String>,
     pub media_dir: String,
+    /// the user's LHAPDF set folder ("" = the toy densities), for the worker
+    pub pdf_set: String,
 }
 
 impl Studio {
@@ -286,6 +288,7 @@ impl Studio {
                           progress: 0.0, frames: 0, total: None },
             status: None,
             media_dir: String::new(),
+            pdf_set: String::new(),
         };
         if !last_file.is_empty() && Path::new(last_file).is_file() {
             s.open_file(Path::new(last_file));
@@ -461,7 +464,7 @@ impl Studio {
         let Some(mut wk) = self.take_worker() else { return };
         let display = self.path.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or(script.clone());
         wk.send(&serde_json::json!({"script": script, "display": display, "scene": scene, "mode": "preview",
-                                    "size": [w, h], "fps": fps}));
+                                    "size": [w, h], "fps": fps, "pdf": self.pdf_set}));
         self.note = if wk.ready { "Starting…".into() } else { "Starting the simulation…".into() };
         self.run = Some(wk);
         self.run_scene = scene.clone();
@@ -638,7 +641,8 @@ impl Studio {
         let Some(mut wk) = self.take_worker() else { return };
         let display = self.path.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or(script.clone());
         wk.send(&serde_json::json!({"script": script, "display": display, "scene": self.exp.scene, "mode": "export",
-                                    "size": [w, h], "fps": fps, "out": self.exp.path, "crf": crf, "x264": x264}));
+                                    "size": [w, h], "fps": fps, "out": self.exp.path, "crf": crf, "x264": x264,
+                                    "pdf": self.pdf_set}));
         self.exp.w = Some(wk);
         self.exp.progress = 0.0;
         self.exp.frames = 0;

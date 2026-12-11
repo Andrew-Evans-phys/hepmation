@@ -34,6 +34,9 @@ pub struct Settings {
     pub last_file: String,
     /// live plots under the stage shown (off by default; P or the Plots button)
     pub plots: bool,
+    /// folder of the user's LHAPDF set for the collider ("" = the built-in
+    /// toy densities)
+    pub pdf_set: String,
 }
 
 impl Default for Settings {
@@ -51,6 +54,7 @@ impl Default for Settings {
             python: String::new(),
             last_file: String::new(),
             plots: false,
+            pdf_set: String::new(),
         }
     }
 }

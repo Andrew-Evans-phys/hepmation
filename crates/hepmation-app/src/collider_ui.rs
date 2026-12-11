@@ -197,7 +197,7 @@ fn jet_controls(ui: &mut egui::Ui, e: &mut Engine) {
     if ui.checkbox(&mut mpi, "Multiparton interactions").on_hover_text(
         "After the first interaction, the same two protons scatter again at a few GeV: the number is drawn \
          from the damped 2 → 2 cross section and the protons' overlap, and each scatter's gluons become kinks \
-         on the strings they stretch least (about 2.6 extra at 900 GeV)",
+         on the strings they stretch least (about 2.5 extra at 900 GeV)",
     ).changed() {
         e.w.p.set("mpi", if mpi { 1.0 } else { 0.0 });
     }
@@ -209,4 +209,55 @@ fn jet_controls(ui: &mut egui::Ui, e: &mut Engine) {
     ).changed() {
         e.w.p.set("jetPlane", if plane { 1.0 } else { 0.0 });
     }
+}
+
+/// The parton densities of pp collisions: the built-in toy densities, or an
+/// LHAPDF set the user downloaded and points at. Returns true when the chosen
+/// set changed (the caller saves the setting).
+pub fn pdf_panel(ui: &mut egui::Ui, path: &mut String, err: &mut Option<String>) -> bool {
+    use hepmation_physics::pdf;
+    let mut changed = false;
+    match pdf::user_set() {
+        Some(p) => {
+            ui.label(RichText::new(format!("Using {}", p.info.name)).strong());
+            if !p.info.desc.is_empty() {
+                ui.label(&p.info.desc);
+            }
+            if !p.info.reference.is_empty() {
+                ui.label(format!("Reference: {}", p.info.reference));
+            }
+            ui.label(RichText::new("Pictures and videos made now carry a label naming this set.").weak());
+        }
+        None => {
+            ui.label(RichText::new("Using the built-in toy densities").strong());
+            ui.label("HEPmation's own leading-order densities, evolved from 1.3 GeV (MODEL.md 15.4).");
+        }
+    }
+    ui.horizontal(|ui| {
+        if ui.button("Load PDF set…").on_hover_text(
+            "Choose the folder of an LHAPDF 6 set you downloaded (it holds NAME.info and NAME_0000.dat). \
+             HEPmation reads the central member with its own reader and ships no sets.",
+        ).clicked() {
+            if let Some(dir) = rfd::FileDialog::new().set_title("Choose an LHAPDF set folder").pick_folder() {
+                match pdf::load_set(&dir) {
+                    Ok(_) => {
+                        *path = dir.to_string_lossy().into_owned();
+                        *err = None;
+                        changed = true;
+                    }
+                    Err(e) => *err = Some(e),
+                }
+            }
+        }
+        if pdf::user_set().is_some() && ui.button("Use built-in toy").clicked() {
+            pdf::use_toy();
+            path.clear();
+            *err = None;
+            changed = true;
+        }
+    });
+    if let Some(e) = err {
+        ui.colored_label(egui::Color32::from_rgb(230, 120, 110), e.as_str());
+    }
+    changed
 }
