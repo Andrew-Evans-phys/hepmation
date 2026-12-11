@@ -107,8 +107,9 @@ both.
 world). Scenes built around one object (deuteron, nuclear droplet, nucleus collision,
 collider, blank) use a box three times larger in every direction (240 × 156 × 78 fm), so
 debris has room. Gas scenes (soup, mix, nucleons, plasma, atoms, positronium) keep the
-base box, because their density is the point. The screen shows the box projected along
-its depth.
+base box, because their density is the point. By default the screen shows the box
+head-on, projected along its depth; the camera (Appendix D) can turn it to any angle,
+which changes only the picture.
 
 **The time step.** The integrator step is dt = 0.15 × `Speed` in sim time units; at
 the default speed 1 that is dt = 0.15 = 0.06 fm/c (Speed runs from 0.01 to 3.3; the app
@@ -1146,7 +1147,9 @@ the next. All of these are real sim quarks; each string gets its 4-momentum exac
 (`set_motion`) and the sim's string breaking makes the jets' hadrons. Energy and momentum
 are exact (checked per event to 0.01 MeV). Collisions look the same from every angle
 about the beam, so by default (`jetPlane`) the event is turned about the beam until the
-jets lie in the screen plane, where the box is widest (26 fm deep against 90 fm high).
+jets lie in the head-on screen plane, where the box is widest (78 fm deep against 156 fm
+high). With the camera turned (looking down the beam, or orbiting) this turn is better
+off, since it would line every event up the same way.
 There is no final-state shower on the jets yet, so they are Lund-string jets: hadrons
 along the string from each jet parton to the remnant it is joined to.
 
@@ -1583,3 +1586,10 @@ What is drawn is chosen to show the physics; nothing drawn changes it.
 - **Pre-hadrons** from the Lund fallback are faint dots until they form.
 - The **depth** of the 3D box is shown by size and brightness; far particles are smaller
   and dimmer.
+- **The camera.** Every scene opens head-on (world x right, y down, z toward the viewer),
+  and the periodic box wraps at the screen edges. The View menu (and the director's
+  `view()` and `orbit()`) turns the camera about the point it is centered on: down the
+  beam (along x), from the top, a three-quarter view, or any turn and tilt, flat or with
+  perspective. A turned camera shows the scene unwrapped around that point, each bound
+  cluster kept whole, and depth shading follows the depth from the camera. The coordinate
+  grid is drawn only head-on.

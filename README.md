@@ -121,6 +121,22 @@ python -m hepmation.render scenes/examples.py -qh              # every scene, 10
 Scripts written for the old director (`from color_charge.director import
 Scene`) run unchanged.
 
+### Camera
+
+Scenes open head-on. The app's **View** section picks another angle (down
+the beam, top, three-quarter, perspective orbit, or any turn and tilt), and
+Alt-drag on the stage orbits. In scripts:
+
+```python
+self.view('beam', over=3)          # front, beam, top, side, orbit; or yaw=, pitch=, perspective=
+self.orbit(120, over=8)            # swing round the camera center
+self.view('front', over=2)         # back to head-on
+```
+
+The camera turns about its center, so `camera(center=...)` and `follow`
+still choose what it looks at. `docs/examples/camera_views.py` has a Z
+event seen from several angles.
+
 ### Studio
 
 The app's **Studio** tab is a scene editor: write a script, press

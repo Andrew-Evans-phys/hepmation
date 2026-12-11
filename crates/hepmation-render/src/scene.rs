@@ -2,6 +2,7 @@
 //! native engine's state. Text overlays (ledger, collider panel, labels) come
 //! back as `Text` items for the app (egui) or the video writer to draw.
 
+use crate::camera::{Camera, Proj};
 use crate::curls::{draw_waves, gluon_curls, plane_waves, pyround, CurlOpts, CurlTo};
 use crate::gpu::{Blend, Gpu, Image, Layer};
 use crate::look::*;
@@ -56,13 +57,16 @@ pub struct View {
     pub kick: Option<usize>,
     /// aim arrow from this world point to the mouse (gamma: photon color)
     pub aim: Option<(f64, f64, bool)>,
-    /// the mouse in world units
+    /// the mouse in world units (plane units when the camera is turned)
     pub mouse_w: (f64, f64),
+    /// how the box is looked at (front = the original head-on view)
+    pub camera: Camera,
 }
 
 impl View {
     pub fn new(w: u32, h: u32) -> Self {
-        View { w, h, zoom: 1.0, cam: (0.0, 0.0), show: Show::default(), kick: None, aim: None, mouse_w: (0.0, 0.0) }
+        View { w, h, zoom: 1.0, cam: (0.0, 0.0), show: Show::default(), kick: None, aim: None, mouse_w: (0.0, 0.0),
+               camera: Camera::FRONT }
     }
 }
 
@@ -90,6 +94,9 @@ impl Default for Scene {
         Scene { sprites: Sprites::default(), bow_rng: Pcg64::new(7), swap_memo: HashMap::new(), texts: HashMap::new() }
     }
 }
+
+/// a wrap length that never wraps (turned cameras draw the unwrapped scene)
+const NOWRAP: f64 = 1e12;
 
 fn wrap_h(d: f64, l: f64) -> f64 {
     // (d + L/2) % L - L/2 (Python modulo)
@@ -135,6 +142,13 @@ struct Frame {
     apx: Vec<f64>,
     apy: Vec<f64>,
     vg: Vec<[f64; 4]>,
+    /// depths (z in the front view) of quarks, leptons, photons
+    z: Vec<f64>,
+    lz: Vec<f64>,
+    phz: Vec<f64>,
+    /// lepton velocities and photon momenta in camera axes
+    lv: Vec<[f64; 3]>,
+    php: Vec<[f64; 3]>,
 }
 
 pub struct Ctx<'a> {
@@ -142,9 +156,16 @@ pub struct Ctx<'a> {
     v: &'a View,
     s: f64,
     ls: f64,
+    /// wrap lengths (the box in the front view; none when the camera is turned)
     w: f64,
     h: f64,
     d: f64,
+    /// depth wrap length
+    dw: f64,
+    /// the box
+    bw: f64,
+    bh: f64,
+    pj: Option<Proj>,
     spr_f: f64,
     icon_f: f64,
     strings: bool,
@@ -166,12 +187,44 @@ impl Ctx<'_> {
     fn dbin(&self, z: f64) -> i64 {
         depth_bin(z, self.d)
     }
+    /// plane point -> view (pan and zoom)
     fn to_view(&self, x: f64, y: f64) -> (f64, f64) {
         if self.v.zoom <= 1.0 {
             return (x, y);
         }
+        if self.pj.is_some() {
+            return (x - self.v.cam.0, y - self.v.cam.1);
+        }
         let (mx, my) = (0.08 * self.w / self.v.zoom, 0.08 * self.h / self.v.zoom);
         ((x - self.v.cam.0 + mx).rem_euclid(self.w) - mx, (y - self.v.cam.1 + my).rem_euclid(self.h) - my)
+    }
+    /// world point -> view and depth
+    fn pt(&self, x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+        match &self.pj {
+            None => {
+                let (a, b) = self.to_view(x, y);
+                (a, b, z)
+            }
+            Some(p) => {
+                let (a, b, d, _) = p.point(x, y, z);
+                let (a, b) = self.to_view(a, b);
+                (a, b, d)
+            }
+        }
+    }
+    /// world vector -> camera axes
+    fn rv(&self, v: [f64; 3]) -> [f64; 3] {
+        match &self.pj {
+            None => v,
+            Some(p) => p.rot(v),
+        }
+    }
+    /// a view position back into the periodic box (front view only)
+    fn modx(&self, x: f64) -> f64 {
+        if self.pj.is_some() { x } else { x.rem_euclid(self.w) }
+    }
+    fn mody(&self, y: f64) -> f64 {
+        if self.pj.is_some() { y } else { y.rem_euclid(self.h) }
     }
 }
 
@@ -219,15 +272,18 @@ impl Scene {
             let sb = ICON_CAP.min(SPR_CAP * 2f64.powf((2.0 * (si / SPR_CAP).log2()).ceil() / 2.0));
             icon_f = si / sb;
         }
-        let f = self.frame(e, v);
-        let c = Ctx { e, v, s, ls, w, h, d: p.0.get("D").copied().unwrap_or(0.0), spr_f, icon_f,
+        let d = p.0.get("D").copied().unwrap_or(0.0);
+        let pj = if v.camera.is_front() { None } else { Some(v.camera.proj(w, h, d)) };
+        let f = self.frame(e, v, pj.as_ref());
+        let (ww, wh, dw) = if pj.is_some() { (NOWRAP, NOWRAP, NOWRAP) } else { (w, h, d) };
+        let c = Ctx { e, v, s, ls, w: ww, h: wh, d, dw, bw: w, bh: h, pj, spr_f, icon_f,
                       strings: p.0.get("strings").copied().unwrap_or(0.0) > 0.5, flav: p.at("flavor") > 0.5, f };
         let mut texts = Vec::new();
         st.fill(gpu, [0.0, 0.0, 0.0]);
         add.fill(gpu, [0.0, 0.0, 0.0]);
         let lw = pyround(ls).max(1) as f32;
         let mut grid_fm = None;
-        if v.show.grid {
+        if v.show.grid && c.pj.is_none() {
             grid_fm = self.draw_grid(st, &c, &mut texts);
         }
         let n = wd.n;
@@ -356,7 +412,10 @@ impl Scene {
         texts
     }
 
-    fn frame(&self, e: &Engine, v: &View) -> Frame {
+    fn frame(&self, e: &Engine, v: &View, pj: Option<&Proj>) -> Frame {
+        if let Some(pj) = pj {
+            return self.frame_turned(e, v, pj);
+        }
         let wd = &e.w;
         let (w, h) = (wd.p.at("W"), wd.p.at("H"));
         let n = wd.n;
@@ -395,7 +454,69 @@ impl Scene {
             apx: sx(&apx),
             apy: sy(&apy),
             vg: (0..wd.vg.len()).map(|i| [vgx[2 * i], vgy[2 * i], vgx[2 * i + 1], vgy[2 * i + 1]]).collect(),
+            z: wd.q.z[..n].to_vec(),
+            lz: wd.lep.z[..m].to_vec(),
+            phz: wd.ph.z[..q].to_vec(),
+            lv: (0..m).map(|i| [wd.lep.vx[i], wd.lep.vy[i], wd.lep.vz[i]]).collect(),
+            php: (0..q).map(|i| [wd.ph.px[i], wd.ph.py[i], wd.ph.pz[i]]).collect(),
         }
+    }
+
+    /// frame for a turned camera: every point projected, nothing wrapped
+    fn frame_turned(&self, e: &Engine, v: &View, pj: &Proj) -> Frame {
+        let wd = &e.w;
+        let n = wd.n;
+        let (m, q, pn, nf) = (wd.lep.n as usize, wd.ph.n as usize, wd.pv.n as usize, wd.fx.n as usize);
+        let zmid = 0.5 * wd.p.0.get("D").copied().unwrap_or(0.0);
+        let (cx, cy) = if v.zoom > 1.0 { v.cam } else { (0.0, 0.0) };
+        let mut f = Frame { x: vec![], y: vec![], lx: vec![], ly: vec![], phx: vec![], phy: vec![], pvx0: vec![], pvy0: vec![],
+                            pvx1: vec![], pvy1: vec![], fxx: vec![], fxy: vec![], nucx: vec![], nucy: vec![], apx: vec![],
+                            apy: vec![], vg: vec![], z: vec![], lz: vec![], phz: vec![], lv: vec![], php: vec![] };
+        let put = |xs: &mut Vec<f64>, ys: &mut Vec<f64>, zs: Option<&mut Vec<f64>>, x: f64, y: f64, z: f64| {
+            let (a, b, d, _) = pj.point(x, y, z);
+            xs.push(a - cx);
+            ys.push(b - cy);
+            if let Some(zs) = zs {
+                zs.push(d);
+            }
+        };
+        // a hadron's quarks stay together where it crosses the box edge
+        // (bound clusters, nuclei included, when the labels are current)
+        let grp: &[i64] = if wd.class_n == n as i64 && wd.cl.label.len() >= n { &wd.cl.label[..n] } else { &wd.q.hg[..n] };
+        let off = pj.offsets_grouped(&wd.q.x[..n], &wd.q.y[..n], &wd.q.z[..n], grp);
+        for o in off {
+            let (a, b, d, _) = pj.point_off(o);
+            f.x.push(a - cx);
+            f.y.push(b - cy);
+            f.z.push(d);
+        }
+        for i in 0..m {
+            put(&mut f.lx, &mut f.ly, Some(&mut f.lz), wd.lep.x[i], wd.lep.y[i], wd.lep.z[i]);
+            f.lv.push(pj.rot([wd.lep.vx[i], wd.lep.vy[i], wd.lep.vz[i]]));
+        }
+        for i in 0..q {
+            put(&mut f.phx, &mut f.phy, Some(&mut f.phz), wd.ph.x[i], wd.ph.y[i], wd.ph.z[i]);
+            f.php.push(pj.rot([wd.ph.px[i], wd.ph.py[i], wd.ph.pz[i]]));
+        }
+        for i in 0..pn {
+            put(&mut f.pvx0, &mut f.pvy0, None, wd.pv.x0[i], wd.pv.y0[i], zmid);
+            put(&mut f.pvx1, &mut f.pvy1, None, wd.pv.x1[i], wd.pv.y1[i], zmid);
+        }
+        for i in 0..nf {
+            put(&mut f.fxx, &mut f.fxy, None, wd.fx.x[i], wd.fx.y[i], zmid);
+        }
+        for nu in &e.atoms.nuc {
+            put(&mut f.nucx, &mut f.nucy, None, nu.0, nu.1, nu.2);
+        }
+        for a in &e.atoms.at.ap {
+            put(&mut f.apx, &mut f.apy, None, a.x, a.y, a.z);
+        }
+        for g in &wd.vg {
+            let (a0, b0, _, _) = pj.point(g.a.x, g.a.y, zmid);
+            let (a1, b1, _, _) = pj.point(g.b.x, g.b.y, zmid);
+            f.vg.push([a0 - cx, b0 - cy, a1 - cx, b1 - cy]);
+        }
+        f
     }
 
     fn draw_grid(&self, st: &mut Layer, c: &Ctx, _texts: &mut Vec<Text>) -> Option<f64> {
@@ -451,8 +572,8 @@ impl Scene {
             let fr = wd.pv.t[k_] / wd.pv.l[k_];
             let dx = wrap_h(x1[k_] - x0[k_], w);
             let dy = wrap_h(y1[k_] - y0[k_], h);
-            let hx = (x0[k_] + dx * fr).rem_euclid(w);
-            let hy = (y0[k_] + dy * fr).rem_euclid(h);
+            let hx = c.modx(x0[k_] + dx * fr);
+            let hy = c.mody(y0[k_] + dy * fr);
             let an = 2.0 * fr + 1.7 * k_ as f64;
             let (ox, oy) = (sep * an.cos(), sep * an.sin());
             let cc = wd.pv.c[k_] as usize;
@@ -498,12 +619,12 @@ impl Scene {
                 continue;
             }
             let kd = wd.lep.k[k_];
-            let dp = c.dbin(wd.lep.z[k_]);
+            let dp = c.dbin(c.f.lz[k_]);
             if lq[kd as usize] == 0.0 {
                 if !c.v.show.neutrinos {
                     continue;
                 }
-                let (vx, vy, vz) = (wd.lep.vx[k_], wd.lep.vy[k_], wd.lep.vz[k_]);
+                let [vx, vy, vz] = c.f.lv[k_];
                 let vxy = vx.hypot(vy) + 1e-9;
                 let vm = (vxy * vxy + vz * vz).sqrt() + 1e-9;
                 let lt = depth_light(dp);
@@ -517,7 +638,7 @@ impl Scene {
                 }
                 let (core, glow) = (0.9 * s / c.spr_f, 3.2 * s / c.spr_f);
                 let (sp, r) = self.sprites.lepton(NEUTRINO, core, glow, dp);
-                items.push((sp, (lxk as i64 - r) as f32, (lyk as i64 - r) as f32, wd.lep.z[k_]));
+                items.push((sp, (lxk as i64 - r) as f32, (lyk as i64 - r) as f32, c.f.lz[k_]));
                 if kd == nub || kd == numb || kd == nutb {
                     let col = scaled(NEUTRINO, 0.7 * lt);
                     add.circle([col[0], col[1], col[2], 255.0], [lxk as f32, lyk as f32], (2.2 * s) as f32, 1.0);
@@ -538,7 +659,7 @@ impl Scene {
                 let heavy = [4, 5, 8, 9].contains(&kd);
                 let (core, glow) = (if heavy { 3.0 } else { 2.4 } * s / c.spr_f, if heavy { 7.5 } else { 6.0 } * s / c.spr_f);
                 let (sp, r) = self.sprites.lepton(col, core, glow, dp);
-                items.push((sp, (lxk as i64 - r) as f32, (lyk as i64 - r) as f32, wd.lep.z[k_]));
+                items.push((sp, (lxk as i64 - r) as f32, (lyk as i64 - r) as f32, c.f.lz[k_]));
             }
         }
     }
@@ -592,7 +713,8 @@ impl Scene {
         if photons && !a.at.ap.is_empty() {
             let na = a.at.ap.len();
             let lam: Vec<f64> = a.at.ap.iter().map(|p| ((1239.84 / p.ev).sqrt() / 2.2).clamp(3.0, 14.0)).collect();
-            let n3: Vec<[f64; 3]> = a.at.ap.iter().map(|p| [p.ux, p.uy, 0.0]).collect();
+            let n3: Vec<[f64; 3]> =
+                a.at.ap.iter().map(|p| if c.pj.is_some() { c.rv([p.ux, p.uy, p.uz]) } else { [p.ux, p.uy, 0.0] }).collect();
             let cols: Vec<Rgb> = a.at.ap.iter().map(|p| wavelength_color(p.ev)).collect();
             photon_waves(add, c, &c.f.apx, &c.f.apy, &n3, &vec![16.0; na], &lam, &vec![3.0; na], &cols, &vec![1.0; na],
                          &vec![1.0; na], 1.4);
@@ -617,7 +739,7 @@ impl Scene {
             for i in 0..n {
                 let (cc, a) = (wd.q.c[i], wd.q.a[i]);
                 let (fl, spin) = if c.flav { (wd.q.fl[i], if wd.q.sp[i] > 0 { 1 } else { -1 }) } else { (0, 0) };
-                let dp = if c.d > 0.0 { c.dbin(wd.q.z[i]) } else { -1 };
+                let dp = if c.d > 0.0 { c.dbin(c.f.z[i]) } else { -1 };
                 let key = (cc, a, fl, spin, dp);
                 let (ki, r) = *cache.entry(key).or_insert_with(|| {
                     let (img, r) = self.sprites.quark(cc, a, fl, si, spin, dp, false, c.v.show.letters, c.flav);
@@ -822,8 +944,8 @@ impl Scene {
             let (i, j) = (ga[k_], gb[k_]);
             let dx = wrap_round(c.f.x[j] - c.f.x[i], c.w);
             let dy = wrap_round(c.f.y[j] - c.f.y[i], c.h);
-            let ra = trim * depth_size(c.dbin(wd.q.z[i]));
-            let rb = trim * depth_size(c.dbin(wd.q.z[j]));
+            let ra = trim * depth_size(c.dbin(c.f.z[i]));
+            let rb = trim * depth_size(c.dbin(c.f.z[j]));
             let d = dx.hypot(dy).max(1e-9);
             if d <= ra + rb + 0.5 {
                 continue;
@@ -862,14 +984,14 @@ impl Scene {
         let wd = &c.e.w;
         let mut idx = idx.to_vec();
         if c.d > 0.0 {
-            idx.sort_by(|&a, &b| wd.q.z[a].partial_cmp(&wd.q.z[b]).unwrap_or(std::cmp::Ordering::Equal));
+            idx.sort_by(|&a, &b| c.f.z[a].partial_cmp(&c.f.z[b]).unwrap_or(std::cmp::Ordering::Equal));
         }
         let si = icon_scale(c.s) / c.icon_f;
         let mut imgs: Vec<Image> = Vec::new();
         let mut cache: HashMap<(i64, i64, i64, i64, i64), (usize, i64)> = HashMap::new();
         let (mut ks, mut xs, mut ys) = (vec![], vec![], vec![]);
         for &i in &idx {
-            let dp = if c.d > 0.0 { c.dbin(wd.q.z[i]) } else { -1 };
+            let dp = if c.d > 0.0 { c.dbin(c.f.z[i]) } else { -1 };
             let key = (wd.q.c[i], wd.q.a[i], if c.flav { wd.q.fl[i] } else { 0 },
                        if c.flav { if wd.q.sp[i] > 0 { 1 } else { -1 } } else { 0 }, dp);
             let (k_, r) = *cache.entry(key).or_insert_with(|| {
@@ -905,9 +1027,9 @@ fn fmt_g2(v: f64) -> String {
 fn halo_geometry(c: &Ctx, label: &[i64], first: &[i64], ncl: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let wd = &c.e.w;
     let n = wd.n;
-    let (x, y, z) = (&c.f.x, &c.f.y, &wd.q.z);
+    let (x, y, z) = (&c.f.x, &c.f.y, &c.f.z);
     let (mut sx, mut sy, mut sz, mut cnt) = (vec![0.0; ncl], vec![0.0; ncl], vec![0.0; ncl], vec![0i64; ncl]);
-    let wz = |d: f64| if c.d <= 0.0 { 0.0 } else { kwrap(d, c.d) };
+    let wz = |d: f64| if c.d <= 0.0 { 0.0 } else { kwrap(d, c.dw) };
     for i in 0..n {
         let l = label[i] as usize;
         let p0 = first[l] as usize;
@@ -1040,7 +1162,7 @@ fn nuclear_rings(c: &Ctx) -> Vec<(f64, f64, f64)> {
         }
         q = r;
     }
-    let dz = |d: f64| if c.d <= 0.0 { 0.0 } else { wrap_h(d, c.d) };
+    let dz = |d: f64| if c.d <= 0.0 { 0.0 } else { wrap_h(d, c.dw) };
     let rel = |d: [f64; 3]| [wrap_h(d[0], c.w), wrap_h(d[1], c.h), dz(d[2])];
     let mut out = Vec::new();
     for sel in &bars {
@@ -1048,10 +1170,10 @@ fn nuclear_rings(c: &Ctx) -> Vec<(f64, f64, f64)> {
             continue;
         }
         let cen: Vec<[f64; 3]> = sel.iter().map(|m| {
-            let (x0, y0, z0) = (c.f.x[m[0]], c.f.y[m[0]], wd.q.z[m[0]]);
+            let (x0, y0, z0) = (c.f.x[m[0]], c.f.y[m[0]], c.f.z[m[0]]);
             let mut a = [0.0; 3];
             for &i in m {
-                let r = rel([c.f.x[i] - x0, c.f.y[i] - y0, wd.q.z[i] - z0]);
+                let r = rel([c.f.x[i] - x0, c.f.y[i] - y0, c.f.z[i] - z0]);
                 a = [a[0] + r[0], a[1] + r[1], a[2] + r[2]];
             }
             [x0 + a[0] / 3.0, y0 + a[1] / 3.0, z0 + a[2] / 3.0]
@@ -1196,7 +1318,7 @@ fn draw_kinks(add: &mut Layer, c: &Ctx) {
         let dx = wrap_round(c.f.x[j] - c.f.x[i], c.w);
         let dy = wrap_round(c.f.y[j] - c.f.y[i], c.h);
         let (kx, ky) = (c.f.x[i] + 0.5 * dx, c.f.y[i] + 0.5 * dy);
-        let kz = 0.5 * (wd.q.z[i] + wd.q.z[j]);
+        let kz = 0.5 * (c.f.z[i] + c.f.z[j]);
         let ci = (wd.q.c[i].rem_euclid(3)) as usize;
         let cj = (wd.q.c[j].rem_euclid(3)) as usize;
         for (qq, is_cc) in [(i, false), (j, true)] {
@@ -1276,10 +1398,10 @@ fn draw_photons(add: &mut Layer, c: &Ctx) {
         if !c.on_stage(c.f.phx[i] * c.s, c.f.phy[i] * c.s, 20.0 * c.s) {
             continue;
         }
-        let (px, py, pz) = (wd.ph.px[i], wd.ph.py[i], wd.ph.pz[i]);
+        let [px, py, pz] = c.f.php[i];
         let pm = (px * px + py * py + pz * pz).sqrt() + 1e-12;
         let (lti, szi) = if c.d > 0.0 {
-            let dp = c.dbin(wd.ph.z[i]) as f64;
+            let dp = c.dbin(c.f.phz[i]) as f64;
             (0.42 + 0.58 * ((dp + 0.5) / NDEPTH as f64).powf(0.8), 0.8 + 0.4 * (dp + 0.5) / NDEPTH as f64)
         } else {
             (1.0, 1.0)
@@ -1316,8 +1438,8 @@ fn draw_virtual(add: &mut Layer, c: &Ctx) {
         let dy = wrap_h(yb - ya, c.h);
         let dd = dx.hypot(dy) + 1e-9;
         let f = (g.age / g.life).min(1.0);
-        hx.push((xa + dx * f).rem_euclid(c.w));
-        hy.push((ya + dy * f).rem_euclid(c.h));
+        hx.push(c.modx(xa + dx * f));
+        hy.push(c.mody(ya + dy * f));
         n3.push([dx / dd, dy / dd, 0.0]);
         lam.push((dd / 4.0).clamp(3.0, 8.0));
         amp.push(0.55 * (0.3 * dd + 1.5).min(5.0));
@@ -1370,7 +1492,7 @@ fn draw_arrow(add: &mut Layer, c: &Ctx) {
 fn draw_depth(c: &Ctx) -> Vec<f64> {
     let wd = &c.e.w;
     let n = wd.n;
-    let mut z: Vec<f64> = wd.q.z[..n].to_vec();
+    let mut z: Vec<f64> = c.f.z.clone();
     if n < 2 || !c.strings {
         return z;
     }
@@ -1416,13 +1538,13 @@ fn lepton_bonds(c: &Ctx) -> HashMap<usize, usize> {
     let ke = c.p("kEM");
     let (mmu, mtau, eps, ecore) = (k("M_MU"), k("M_TAU"), k("EPS_EM"), k("ECORE"));
     let mass = |kd: i64| if kd == 4 || kd == 5 { mmu } else if kd == 8 || kd == 9 { mtau } else { me };
-    let dz = |d: f64| if c.d <= 0.0 { 0.0 } else { wrap_h(d, c.d) };
+    let dz = |d: f64| if c.d <= 0.0 { 0.0 } else { wrap_h(d, c.dw) };
     for &i in &neg {
         let mut best = (f64::INFINITY, 0);
         for &j in &pos {
             let dx = wrap_h(c.f.lx[j] - c.f.lx[i], c.w);
             let dy = wrap_h(c.f.ly[j] - c.f.ly[i], c.h);
-            let dzz = dz(wd.lep.z[j] - wd.lep.z[i]);
+            let dzz = dz(c.f.lz[j] - c.f.lz[i]);
             let d = (dx * dx + dy * dy + dzz * dzz).sqrt();
             if d < best.0 {
                 best = (d, j);
@@ -1491,8 +1613,13 @@ fn draw_bosons(st: &mut Layer, c: &Ctx, texts: &mut Vec<Text>) {
     let t = c.e.w.t;
     let s = c.s;
     for f in &col.forming {
-        let pp = [f.x0[0] + f.v[0] * (t - f.t0), f.x0[1] + f.v[1] * (t - f.t0)];
-        let (vx, vy) = c.to_view(pp[0].rem_euclid(c.w), pp[1].rem_euclid(c.h));
+        let pp = [f.x0[0] + f.v[0] * (t - f.t0), f.x0[1] + f.v[1] * (t - f.t0), f.x0[2] + f.v[2] * (t - f.t0)];
+        let (vx, vy) = if c.pj.is_some() {
+            let (a, b, _) = c.pt(pp[0], pp[1], pp[2]);
+            (a, b)
+        } else {
+            c.to_view(pp[0].rem_euclid(c.w), pp[1].rem_euclid(c.h))
+        };
         let had = matches!(f.it.kind, hepmation_physics::collider::Kind::Had { .. });
         let cc = scaled(if had { hexc(0x8a8fb0) } else { hexc(0xb0a070) }, 0.55);
         st.circle([cc[0], cc[1], cc[2], 255.0], [(vx * s) as f32, (vy * s) as f32],
@@ -1504,7 +1631,7 @@ fn draw_bosons(st: &mut Layer, c: &Ctx, texts: &mut Vec<Text>) {
             continue;
         }
         let cc = scaled(boson_col(name), 0.6 * a);
-        let (vx, vy) = c.to_view(p[0], p[1]);
+        let (vx, vy, _) = c.pt(p[0], p[1], p[2]);
         st.circle([cc[0], cc[1], cc[2], 255.0], [(vx * s) as f32, (vy * s) as f32], ((2.0 + 6.0 * (1.0 - a)) * s).max(4.0) as f32, 2.0);
     }
     let waves: Vec<&hepmation_physics::collider::col::Boson> =
@@ -1514,9 +1641,10 @@ fn draw_bosons(st: &mut Layer, c: &Ctx, texts: &mut Vec<Text>) {
         let (mut vx, mut vy, mut n3, mut lt, mut sz, mut isw, mut saw) = (vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
         for b in &waves {
             let nn = (b.p[0] * b.p[0] + b.p[1] * b.p[1] + b.p[2] * b.p[2]).sqrt() + 1e-12;
-            n3.push([b.p[0] / nn, b.p[1] / nn, b.p[2] / nn]);
+            n3.push(c.rv([b.p[0] / nn, b.p[1] / nn, b.p[2] / nn]));
+            let (x, y, bz) = c.pt(b.x[0], b.x[1], b.x[2]);
             let (l, z) = if c.d > 0.0 {
-                let f = (b.x[2] / c.d).clamp(0.0, 1.0);
+                let f = (bz / c.d).clamp(0.0, 1.0);
                 (0.42 + 0.58 * f.powf(0.8), 0.8 + 0.4 * f)
             } else {
                 (1.0, 1.0)
@@ -1526,7 +1654,6 @@ fn draw_bosons(st: &mut Layer, c: &Ctx, texts: &mut Vec<Text>) {
             let w = b.name.starts_with('W');
             isw.push(w);
             saw.push(if w { if b.name == "W⁺" { 1.0 } else { -1.0 } } else { 0.0 });
-            let (x, y) = c.to_view(b.x[0], b.x[1]);
             vx.push(x);
             vy.push(y);
         }
@@ -1557,7 +1684,7 @@ fn draw_bosons(st: &mut Layer, c: &Ctx, texts: &mut Vec<Text>) {
             continue;
         }
         let cc = boson_col(b.name);
-        let (vx, vy) = c.to_view(b.x[0], b.x[1]);
+        let (vx, vy, _) = c.pt(b.x[0], b.x[1], b.x[2]);
         let q = [(vx * s) as f32, (vy * s) as f32];
         let r = (2.2 * s).max(6.0) as f32;
         for (a, rr) in [(0.25, 2.4 * r), (0.5, 1.6 * r)] {
@@ -1575,8 +1702,9 @@ fn draw_beams(st: &mut Layer, c: &Ctx) {
     let Some(p) = c.e.col.pending else { return };
     let cl = k("C_LIGHT");
     let dx = cl * (p - c.e.w.t).max(0.0);
-    for (x, kd) in [(c.w / 2.0 - dx, 0), (c.w / 2.0 + dx, 1)] {
-        let (vx, vy) = c.to_view(x, c.h / 2.0);
+    let zc = 0.5 * c.d;
+    for (x, kd) in [(c.bw / 2.0 - dx, 0), (c.bw / 2.0 + dx, 1)] {
+        let (vx, vy, _) = c.pt(x, c.bh / 2.0, zc);
         let cc = if kd == 0 { ELECTRON } else { POSITRON };
         let k3 = scaled(cc, 0.35);
         let q = [(vx * c.s) as f32, (vy * c.s) as f32];
