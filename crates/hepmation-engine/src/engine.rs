@@ -98,6 +98,9 @@ pub struct Engine {
     pub np: Box<RndState>,
     /// LIFE_FMC['H'] override (tests shorten it); 0 = the table's
     pub life_h: f64,
+    /// the last collision's seed and ID (event_id.rs)
+    pub last_event_seed: Option<u32>,
+    pub last_event_id: Option<String>,
 }
 
 fn lookup() -> &'static Lookup {
@@ -127,6 +130,8 @@ impl Engine {
             nb: RndState::seeded(0),
             np: RndState::seeded(0),
             life_h: 0.0,
+            last_event_seed: None,
+            last_event_id: None,
         }
     }
 
@@ -672,6 +677,9 @@ impl Engine {
             jet_pt: p.get("jetPt", 5.0),
             jets: p.get("jets", 1.0),
             jet_plane: p.get("jetPlane", 1.0),
+            pp_trig: p.get("ppTrig", 31.0),
+            fixed: p.get("colFixed", 0.0),
+            event_ids: p.get("eventIds", 1.0),
             mpi: p.get("mpi", 1.0),
             col_a: p.get("colA", 2.0),
             col_b: p.get("colB", 3.0),
@@ -742,6 +750,7 @@ impl Engine {
             }
             self.log.push_back((t, kind, text));
         }
+        self.note_event();
         r
     }
 

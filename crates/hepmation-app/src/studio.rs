@@ -294,6 +294,17 @@ impl Studio {
         s
     }
 
+    /// Append a scene (the collider's "Open in Studio") and put the cursor on
+    /// it; the file is left unsaved for the user to keep or not.
+    pub fn add_scene(&mut self, code: &str) {
+        let line = self.text.lines().count() + 3;
+        self.text = format!("{}{code}", self.text.trim_end());
+        self.parse();
+        self.jump = Some(line);
+        self.cursor_line = line;
+        self.note = "Added a scene that replays the collision. Ctrl+Enter renders it.".into();
+    }
+
     pub fn file(&self) -> Option<&Path> {
         self.path.as_deref()
     }

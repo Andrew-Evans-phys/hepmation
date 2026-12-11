@@ -427,6 +427,17 @@ impl Engine {
         self.e.col_op(|col, c| col.fire(c))
     }
 
+    /// The ID of the last collision fired (e.g. 'pp-900-3141592653'), or None.
+    #[getter]
+    fn event_id(&self) -> Option<String> {
+        self.e.event_id().map(str::to_string)
+    }
+
+    /// Fire collision `id` again (its settings, an emptied box, its seed).
+    fn replay(&mut self, id: &str) -> PyResult<()> {
+        self.e.replay(id).map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
     /// Collider.pending: the time the beams meet, while they close in.
     #[getter]
     fn col_pending(&self) -> Option<f64> {

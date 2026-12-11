@@ -552,6 +552,17 @@ impl Collider {
                 }
             }
         }
+        // fixed target: built in the center of mass, boosted into the box
+        if let Some(bc) = self.cm_beta(c) {
+            for x in ends.iter_mut() {
+                for pt in x.parts.iter_mut() {
+                    pt.1 = crate::weak::exec::boost4(&pt.1, &bc);
+                }
+            }
+            for x in intact.iter_mut() {
+                x.1 = crate::weak::exec::boost4(&x.1, &bc);
+            }
+        }
         // strings: the color end and the anticolor end of each tag
         let mut groups: Vec<Vec<(Who, V4)>> = Vec::new();
         for tag in 1..=8u8 {

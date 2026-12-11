@@ -38,6 +38,13 @@ pub struct Params {
     pub jet_pt: f64,
     pub jets: f64,
     pub jet_plane: f64,
+    /// ppProc 6: which hard processes the trigger keeps (bits: 1 QCD jets,
+    /// 2 W, 4 Z, 8 H, 16 t t̄), drawn by their cross sections
+    pub pp_trig: f64,
+    /// fixed target: beam A hits B at rest (√s is still the setting)
+    pub fixed: f64,
+    /// reseed the random streams from a fresh (or replayed) seed at each fire
+    pub event_ids: f64,
     /// multiparton interactions on
     pub mpi: f64,
     pub col_a: f64,

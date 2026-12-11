@@ -400,7 +400,7 @@ fn draw_scan(sc: &mut Scene, gpu: &mut Gpu, st: &mut Layer, e: &Engine, w: u32, 
     st.rect([LINE_C[0], LINE_C[1], LINE_C[2], 255.0], [x0, y0, wp, hp], 1.0);
     let (l, b, rr, t) = (x0 + 44.0, y0 + hp - 28.0, x0 + wp - 10.0, y0 + 22.0);
     let lmin = -1.0f64;
-    let es: Vec<f64> = (0..600).map(|i| lo + (hi - lo) * i as f64 / 599.0).collect();
+    let es: Vec<f64> = xsec::scan_grid(lo, hi, 600, 25);
     let curve: Vec<f64> = es.iter().map(|&en| xsec::ee_r(en).max(10f64.powf(lmin)).log10()).collect();
     let top = curve.iter().copied().chain(pts.iter().filter(|p| p.1 > 0.0).map(|p| p.1.log10())).fold(f64::MIN, f64::max);
     let lmax = 1.0f64.max((top + 0.15).ceil());

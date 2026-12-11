@@ -469,10 +469,14 @@ class Scene:
         return Largest(self)
 
     # ---- collider ----
-    def collider(self, mode=None, energy_gev=None, beams=None, process=None, auto=None):
+    def collider(self, mode=None, energy_gev=None, beams=None, process=None, auto=None, fixed=None, trigger=None):
         """Configure the collider (load preset 'collider' first). mode 'ee',
         'pp' or 'custom'; beams=('p', 'p-bar') style names for custom; process
-        'all', 'W', 'Z', 'H', 'tt' for pp."""
+        for pp: 'all' (W, Z, H, tt by cross section), 'W', 'Z', 'H', 'tt',
+        'jets', or 'hard' (every hard process, jets included, by cross
+        section); trigger: the share of collisions the trigger fills with that
+        process (0 = real rates, the default); fixed=True: pp on a proton at
+        rest (energy_gev is still √s, up to 90 GeV)."""
         P = self.P
         if P.get('collider', 0.0) < 0.5:
             raise RuntimeError("collider() needs the 'collider' preset: set preset = 'collider' or call self.load('collider')")
@@ -488,13 +492,33 @@ class Scene:
             for key, b in zip(('colA', 'colB'), beams):
                 P[key] = float(names.index(alias.get(b, b)))
         if process is not None:
-            P['ppProc'] = float({'all': 0, 'W': 1, 'Z': 2, 'H': 3, 'tt': 4, 'jets': 5}[process])
+            P['ppProc'] = float({'all': 0, 'W': 1, 'Z': 2, 'H': 3, 'tt': 4, 'jets': 5, 'hard': 6}[process])
+            if trigger is None and P.get('ppHard', 0.0) <= 0.0:
+                P['ppHard'] = 1.0
+        if trigger is not None:
+            P['ppHard'] = float(trigger)
+        if fixed is not None:
+            P['colFixed'] = 1.0 if fixed else 0.0
         if auto is not None:
             P['colAuto'] = 1.0 if auto else 0.0
 
     def fire(self):
         """Fire one beam crossing. Returns False if one is still in flight."""
         return bool(self.sim.col.fire())
+
+    def replay(self, event_id):
+        """Fire a collision again by its ID (the app's collider panel shows the
+        last one, e.g. 'pp-900-3141592653~ppHard=1,ppProc=5'): its beams,
+        energy and settings are applied, the box is emptied and the collider
+        fires with the ID's seed, so the same collision happens again."""
+        if self.P.get('collider', 0.0) < 0.5:
+            raise RuntimeError("replay() needs the 'collider' preset: set preset = 'collider'")
+        self.sim.col._s.e.replay(event_id)
+
+    @property
+    def event_id(self):
+        """The ID of the last collision fired (None before the first)."""
+        return self.sim.col._s.e.event_id
 
     # ---- camera ----
     def camera(self, center=None, zoom=None, follow=None, over=0.0, ease='smooth', lag=0.25):
