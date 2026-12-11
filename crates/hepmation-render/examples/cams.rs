@@ -1,6 +1,6 @@
 //! Render one collider event through each camera preset (headless).
 //!
-//! cargo run --release --example cams -- <out dir> [mode 0 ee | 1 pp] [sqrt s GeV] [seed] [steps]
+//! cargo run --release --example cams -- <out dir> [mode 0 ee | 1 pp] [sqrt s GeV] [seed] [steps] [grid,origin]
 //! Writes <preset>.png for every preset at 960 x 540, the app's collider box
 //! and starting zoom.
 use hepmation_engine::{consts::data, Engine};
@@ -47,6 +47,13 @@ fn main() {
         v.zoom = b;
         v.cam = (0.5 * w * (1.0 - 1.0 / b), 0.5 * h * (1.0 - 1.0 / b));
         v.camera = Camera::preset(name).unwrap();
+        for t in a.get(6).map(|s| s.as_str()).unwrap_or("").split(',') {
+            match t {
+                "grid" => v.show.grid = true,
+                "origin" => v.show.origin = true,
+                _ => {}
+            }
+        }
         let texts = scene.draw(&mut gpu, &mut st, &mut add, &e, &v);
         scene.draw_texts(&mut gpu, &mut st, &texts);
         st.flush(&gpu);
