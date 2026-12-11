@@ -110,7 +110,7 @@ impl Collider {
         gs.into_iter().map(|g| g.1).filter(|g| g.len() == 2 || g.len() == 3).collect()
     }
 
-    fn group_p4(c: &mut Ctx, g: &[usize]) -> V4 {
+    pub(crate) fn group_p4(c: &mut Ctx, g: &[usize]) -> V4 {
         c.pack();
         let (ek, px, py, pz) = c.motion_state(g);
         let eh = c.hadron_energy(members(g));
@@ -118,7 +118,7 @@ impl Collider {
     }
 
     /// Give group g the 4-momentum p (MeV) if the sim can.
-    fn set_p4(c: &mut Ctx, g: &[usize], p: &V4) -> bool {
+    pub(crate) fn set_p4(c: &mut Ctx, g: &[usize], p: &V4) -> bool {
         c.pack();
         let eh = c.hadron_energy(members(g));
         let pz = if c.p.d > 0.0 { p[3] / P0_MEV } else { 0.0 };
@@ -163,6 +163,17 @@ impl Collider {
             if ia == ib {
                 break;
             }
+            // fixed target: the bookkeeping is done in the center of mass
+            let bc = self.cm_beta(c);
+            let to = |p: &V4, s: f64| match bc {
+                Some(b) => crate::weak::exec::boost4(p, &[s * b[0], s * b[1], s * b[2]]),
+                None => *p,
+            };
+            if bc.is_some() {
+                for p in pg.iter_mut() {
+                    *p = to(p, -1.0);
+                }
+            }
             let (da, db) = (j.x1 * eb, j.x2 * eb);
             let pa: V4 = [pg[ia][0] - da, pg[ia][1] - da, pg[ia][2], pg[ia][3]];
             let pb: V4 = [pg[ib][0] - db, pg[ib][1] + db, pg[ib][2], pg[ib][3]];
@@ -171,7 +182,7 @@ impl Collider {
                 continue;
             }
             let save: Vec<(usize, [f64; 3])> = groups.iter().flatten().map(|&i| (i, [c.s.vx[i], c.s.vy[i], c.s.vz[i]])).collect();
-            if !Self::set_p4(c, &groups[ia], &pa) || !Self::set_p4(c, &groups[ib], &pb) {
+            if !Self::set_p4(c, &groups[ia], &to(&pa, 1.0)) || !Self::set_p4(c, &groups[ib], &to(&pb, 1.0)) {
                 for (i, v) in save {
                     c.s.vx[i] = v[0];
                     c.s.vy[i] = v[1];
@@ -184,7 +195,7 @@ impl Collider {
             // each gluon joins the string it stretches least: smallest
             // m²(T g) m²(g A) / m²(T A)
             let mut uids: Vec<Vec<i64>> = groups.iter().map(|g| g.iter().map(|&i| c.s.uid[i]).collect()).collect();
-            for k in [j.k3, j.k4] {
+            for k in [to(&j.k3, 1.0), to(&j.k4, 1.0)] {
                 let idx = |c: &Ctx, u: i64| (0..c.s.n).find(|&i| c.s.uid[i] == u).unwrap();
                 let mut best: Option<(usize, f64)> = None;
                 for (gi, gu) in uids.iter().enumerate() {

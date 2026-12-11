@@ -11,6 +11,7 @@ use super::xsec::{self, ResMode, M_H, M_T, M_W, M_Z};
 use super::{add4, beta_of, color, cross, div4, dot3, fmt_g, mass, mul4, neg3, norm3, pick, sign, sub4, End, Item, Kind, V4};
 use crate::pymath::{np_sum, py_sum, pymod};
 use crate::strong::kinks::{can_stretch, release_bonds};
+use crate::strong::numba_rng::RndState;
 use crate::strong::strings::{split_leg, split_meson};
 use crate::weak::exec::{boost4, decay_momenta, two_body};
 use crate::weak::lepdec::remove_leptons;
@@ -177,6 +178,23 @@ pub struct Collider {
     /// tracks, kinetic energy E0, px, py, pz in momentum units, mass E0).
     pub rec: Vec<(String, i64, f64, f64, f64, f64, f64, f64)>,
     pub rec_on: bool,
+    /// The seed of the last collision fired: both random streams are reseeded
+    /// from it as it fires, so the same seed in an empty box with the same
+    /// settings replays the same collision (only the last is kept)
+    pub event_seed: Option<u32>,
+    /// the seed the next fire uses (a replay); otherwise a fresh one is drawn
+    pub replay_seed: Option<u32>,
+    /// state of the fresh-seed generator (splitmix64; 0 = not started)
+    pub id_state: u64,
+}
+
+/// splitmix64 step
+fn splitmix(s: &mut u64) -> u64 {
+    *s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *s;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
 }
 
 pub fn inc(c: &mut Vec<(String, i64)>, k: &str, v: i64) {
@@ -389,11 +407,25 @@ impl Collider {
 
     pub fn energy(&self, c: &Ctx) -> f64 {
         let (lo, hi) = match self.mode(c) {
+            "pp" if c.p.fixed > 0.5 => xsec::PP_FIXED_RANGE,
             "pp" => xsec::PP_RANGE,
             "ee" => xsec::EE_RANGE,
             _ => xsec::CUSTOM_RANGE,
         };
         hi.min(lo.max(c.p.col_e))
+    }
+
+    /// Fixed-target pp: the velocity (units of c, along +x) of the collision's
+    /// center of mass in the box, where proton B sits at rest. Events are built
+    /// in the center of mass (as in a collider) and boosted by it.
+    pub fn cm_beta(&self, c: &Ctx) -> Option<[f64; 3]> {
+        if c.p.fixed < 0.5 || self.mode(c) != "pp" {
+            return None;
+        }
+        let m = c.lk.bar_m[crate::weak::tables::SB_P as usize] / 1000.0;
+        let el = xsec::fixed_beam_e(self.energy(c), m);
+        let pl = (el * el - m * m).max(0.0).sqrt();
+        Some([pl / (el + m), 0.0, 0.0])
     }
 
     pub fn busy(&self) -> bool {
@@ -405,6 +437,24 @@ impl Collider {
             return false;
         }
         self.last_fire = c.t;
+        if c.p.event_ids > 0.5 {
+            let seed = match self.replay_seed.take() {
+                Some(s) => s,
+                None => {
+                    if self.id_state == 0 {
+                        self.id_state = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|t| t.as_nanos() as u64)
+                            .unwrap_or(1)
+                            | 1;
+                    }
+                    (splitmix(&mut self.id_state) >> 32) as u32
+                }
+            };
+            *c.np.st = *RndState::seeded(seed);
+            *c.nb.st = *RndState::seeded(seed ^ 0x9E37_79B9);
+            self.event_seed = Some(seed);
+        }
         match self.mode(c) {
             "ee" => {
                 self.pending = Some(c.t + T_IN);
@@ -533,57 +583,85 @@ impl Collider {
         if np_sum(&w) <= 0.0 {
             return;
         }
-        let lab = chs[super::draw(&mut c.np, &w)].0;
         let em = e * 1000.0;
-        let (mut ok, mut text) = (false, String::new());
-        self.roots.clear();
-        self.arena.clear();
-        self.dpar = None;
-        let via = if (e - M_Z).abs() < 8.0 {
-            "Z → "
-        } else if e > 20.0 {
-            "γ*/Z → "
-        } else {
-            ""
+        // A channel that cannot be made (a full box, a pair below its ground
+        // energy) is drawn again: an event never silently vanishes.
+        let mut tries = 0;
+        let (lab, ok, mut text) = loop {
+            let lab = chs[super::draw(&mut c.np, &w)].0;
+            let (mut ok, mut text) = (false, String::new());
+            self.roots.clear();
+            self.arena.clear();
+            self.dpar = None;
+            let via = if (e - M_Z).abs() < 8.0 {
+                "Z → "
+            } else if e > 20.0 {
+                "γ*/Z → "
+            } else {
+                ""
+            };
+            let zname: &'static str = if (e - M_Z).abs() < 8.0 { "Z" } else { "γ*/Z" };
+            if matches!(lab, "ee" | "μμ" | "ττ") {
+                let (km, kp) = lep_kind(lab);
+                ok = self.make(c, e, zname, em, Done::Lep(km, kp, em));
+                text = format!("{via}{}", xsec::ll_txt(lab));
+            } else if lab == "νν" {
+                let k = ((c.np.random() * 3.0) as usize) % 3;
+                let (km, kp) = NU_KINDS[k];
+                ok = self.make(c, e, zname, em, Done::Lep(km, kp, em));
+                text = format!("{via}{} (invisible)", ["νe ν̄e", "νμ ν̄μ", "ντ ν̄τ"][k]);
+            } else if lab == "qt" {
+                let (o, t) = self.top_pair(c, em);
+                ok = o;
+                text = format!("{via}{t}");
+            } else if lab.starts_with('q') {
+                let f = quark_of(lab);
+                ok = self.make(c, e, zname, em, Done::Str(f, em));
+                text = format!("{via}{}{}̄ jets", FL_TXT[f as usize], FL_TXT[f as usize]);
+            } else if matches!(lab, "WW" | "ZZ" | "ZH") {
+                (ok, text) = self.boson_pair(c, lab, em);
+            } else if lab == "H" {
+                (ok, text) = self.h_schannel(c, em);
+            } else if xsec::res_decay(lab).is_some() {
+                (ok, text) = self.res_decay(c, lab, em, true);
+            } else if lab == "ρ" {
+                let f = if c.np.random() < 0.5 { FL_U } else { FL_D };
+                ok = self.string(c, f, em, true, true);
+                text = "ρ⁰".into();
+            } else if lab == "φ" {
+                ok = self.string(c, FL_S, em, true, true);
+                text = "φ".into();
+            } else if lab == "ω" {
+                let k = crate::weak::levels::by_name("ω(782)").unwrap();
+                let ip = self.ip(c);
+                ok = self.make_level(c, k, ip);
+                text = "ω (bound u ū or d d̄, decays in the sim)".into();
+            }
+            if !ok && matches!(lab, "ρ" | "φ" | "qu" | "qd" | "qs") {
+                // below the pair's ground energy: two or three light hadrons
+                let opts: &[&[&str]] = if matches!(lab, "φ" | "qs") {
+                    &[&["K⁺", "K⁻"], &["K⁰", "K̄⁰"], &["π⁺", "π⁻", "π⁰"], &["π⁺", "π⁻"]]
+                } else {
+                    &[&["π⁺", "π⁻"]]
+                };
+                for names in opts {
+                    if self.hadrons_at(c, names, em) {
+                        ok = true;
+                        let what = if lab.starts_with('q') { "γ* → hadrons".to_string() } else { lab.to_string() };
+                        text = format!("{what} → {}", names.join(" "));
+                        break;
+                    }
+                }
+            }
+            tries += 1;
+            if ok || tries >= 8 {
+                break (lab, ok, text);
+            }
         };
-        let zname: &'static str = if (e - M_Z).abs() < 8.0 { "Z" } else { "γ*/Z" };
-        if matches!(lab, "ee" | "μμ" | "ττ") {
-            let (km, kp) = lep_kind(lab);
-            ok = self.make(c, e, zname, em, Done::Lep(km, kp, em));
-            text = format!("{via}{}", xsec::ll_txt(lab));
-        } else if lab == "νν" {
-            let k = ((c.np.random() * 3.0) as usize) % 3;
-            let (km, kp) = NU_KINDS[k];
-            ok = self.make(c, e, zname, em, Done::Lep(km, kp, em));
-            text = format!("{via}{} (invisible)", ["νe ν̄e", "νμ ν̄μ", "ντ ν̄τ"][k]);
-        } else if lab == "qt" {
-            let (o, t) = self.top_pair(c, em);
-            ok = o;
-            text = format!("{via}{t}");
-        } else if lab.starts_with('q') {
-            let f = quark_of(lab);
-            ok = self.make(c, e, zname, em, Done::Str(f, em));
-            text = format!("{via}{}{}̄ jets", FL_TXT[f as usize], FL_TXT[f as usize]);
-        } else if matches!(lab, "WW" | "ZZ" | "ZH") {
-            (ok, text) = self.boson_pair(c, lab, em);
-        } else if lab == "H" {
-            (ok, text) = self.h_schannel(c, em);
-        } else if xsec::res_decay(lab).is_some() {
-            (ok, text) = self.res_decay(c, lab, em, true);
-        } else if lab == "ρ" {
-            let f = if c.np.random() < 0.5 { FL_U } else { FL_D };
-            ok = self.string(c, f, em, true, true);
-            text = "ρ⁰".into();
-        } else if lab == "φ" {
-            ok = self.string(c, FL_S, em, true, true);
-            text = "φ".into();
-        } else if lab == "ω" {
-            let k = crate::weak::levels::by_name("ω(782)").unwrap();
-            let ip = self.ip(c);
-            ok = self.make_level(c, k, ip);
-            text = "ω (bound u ū or d d̄, decays in the sim)".into();
-        }
         if !ok {
+            let who = who.unwrap_or_else(|| xsec::ll_txt(&format!("{beam}{beam}")).to_string());
+            self.new_event(c, format!("{who} {} GeV → nothing could be made (box full?)", fmt_g(e0, 4)), false);
+            self.stat("failed");
             return;
         }
         let k_isr = 0.5 * x * e0;
@@ -899,10 +977,39 @@ impl Collider {
         let c2 = C_LIGHT * C_LIGHT;
         let total = |u: f64| rest + 2.0 * c2 * ((1.0 + u * u / c2).sqrt() - 1.0) * E0_MEV;
         let vmax = c.fix.all.get("VMAX_REL");
-        if total(0.0) >= em || total(vmax) < em {
+        if total(vmax) < em {
             c.remove(start + 1);
             c.remove(start);
             return false;
+        }
+        if total(0.0) >= em {
+            // Below about 1.1 GeV a pair R0 apart already holds more than Em
+            // (ρ, ω, φ on their peaks, low continuum, ISR-degraded beams): the
+            // pair is made at rest instead, at the separation where its rest
+            // energy is Em: a (stretched) meson of mass Em, as an s-channel
+            // vector meson is, which the sim then decays or breaks. Below the
+            // pair's ground energy it cannot exist; the caller falls back to
+            // two light hadrons.
+            c.to_ground_size(&idx);
+            c.pack();
+            let ground = c.hadron_energy([idx[0] as i64, idx[1] as i64, -1]) * E0_MEV;
+            if ground >= em {
+                c.remove(start + 1);
+                c.remove(start);
+                return false;
+            }
+            {
+                let mut w = crate::world!(c);
+                w.stretch_to_mass(&idx, em);
+            }
+            for &i in &idx {
+                c.s.vx[i] = 0.0;
+                c.s.vy[i] = 0.0;
+                c.s.vz[i] = 0.0;
+            }
+            c.dirty = true;
+            self.flash(c);
+            return true;
         }
         let (mut lo, mut hi) = (0.0, vmax);
         for _ in 0..60 {

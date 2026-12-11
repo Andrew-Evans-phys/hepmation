@@ -46,7 +46,8 @@ struct Stash {
 /// What Reset keeps: every slider and rule switch, and the collider's setup.
 fn kept_keys() -> Vec<String> {
     data().sliders.iter().map(|s| s.0.clone()).filter(|k| k != "D")
-        .chain(["flavor", "strings", "thermo", "colMode", "colAuto", "ppProc", "colA", "colB"].into_iter().map(String::from))
+        .chain(["flavor", "strings", "thermo", "colMode", "colAuto", "ppProc", "colA", "colB", "colFixed", "ppTrig", "jetPt",
+                "jets", "mpi", "isr", "kinks", "jetPlane"].into_iter().map(String::from))
         .collect()
 }
 const PANEL_W: f32 = 340.0;
@@ -114,6 +115,7 @@ pub struct HepApp {
     last_fps: (Instant, u64, f64),
     studio: crate::studio::Studio,
     picker: crate::res_picker::Picker,
+    col_panel: crate::collider_ui::PanelState,
     page: Page,
     /// the page Studio was opened from
     back: Page,
@@ -159,6 +161,7 @@ impl HepApp {
             pdf_err,
             studio,
             picker: Default::default(),
+            col_panel: Default::default(),
             page,
             back: page,
             was_running: true,
@@ -752,9 +755,15 @@ impl HepApp {
     /// The Collider tab's side panel.
     fn collider_side(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
+            let mut ask = None;
             egui::CollapsingHeader::new("Collider").default_open(true).show(ui, |ui| {
-                crate::collider_ui::panel(ui, &mut self.e, &mut self.picker, &mut |ui, e, k| slider(ui, e, k));
+                ask = crate::collider_ui::panel(ui, &mut self.e, &mut self.picker, &mut self.col_panel,
+                                                &mut |ui, e, k| slider(ui, e, k));
             });
+            if let Some(crate::collider_ui::Ask::Studio(code)) = ask {
+                self.studio.add_scene(&code);
+                self.set_page(Page::Studio);
+            }
             if self.e.w.p.get("collider", 0.0) > 0.5 && self.e.w.p.get("colMode", 0.0).round() != 0.0 {
                 egui::CollapsingHeader::new("Parton densities (PDF)").default_open(false).show(ui, |ui| {
                     if crate::collider_ui::pdf_panel(ui, &mut self.settings.pdf_set, &mut self.pdf_err) {

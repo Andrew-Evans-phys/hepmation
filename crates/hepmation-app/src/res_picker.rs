@@ -1,14 +1,19 @@
 //! The collider's resonance picker: every resonance and hadron the engine
 //! knows (the meson levels of weak::levels, every species of the tables, the
-//! electroweak bosons), grouped by family and searchable. Each can be made at
-//! rest at the vertex (and repeated), and the ones e⁺e⁻ (or μ⁺μ⁻) beams make
-//! directly can be sat on: √s set to the mass.
+//! electroweak bosons), grouped by how collisions make it (straight from the
+//! beams, in the decays of those, by hadronization, or not at all: then only
+//! "Make at rest" gives it), then by family, and searchable. Each can be made
+//! at rest at the vertex (and repeated), and the ones e⁺e⁻ (or μ⁺μ⁻) beams
+//! make directly can be sat on: √s set to the mass.
+//!
+//! The grouping follows the engine's tables and was checked against a survey
+//! of about 8,000 collider events (examples/produced.rs, Dec 2026).
 
 use eframe::egui::{self, RichText};
 use hepmation_engine::Engine;
 use hepmation_physics::collider::beams::BEAMS;
 use hepmation_physics::collider::col::species;
-use hepmation_physics::weak::levels::{Dk, LEVELS};
+use hepmation_physics::weak::levels::{Dk, Level, LEVELS};
 
 /// How an entry is made at rest.
 #[derive(Clone, Debug, PartialEq)]
@@ -17,8 +22,31 @@ enum Rest {
     Species(String),
 }
 
+/// How collisions make an entry.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum How {
+    /// e⁺e⁻ (μ⁺μ⁻) beams make it directly on its peak
+    Beam,
+    /// in the decays of a beam resonance
+    Decay,
+    /// by string breaking (hadronization) in ordinary events
+    Hadron,
+    /// collisions do not make it: only "Make at rest"
+    Rest,
+}
+
+const HOWS: [(How, &str, &str); 4] = [
+    (How::Beam, "Beam peaks", "Made straight from the beams: sit √s on the peak and fire"),
+    (How::Decay, "From the decays of beam peaks", "Fire at the parent's peak: they appear in its decays"),
+    (How::Hadron, "From hadronization", "Made when strings break, in ordinary e⁺e⁻ and pp events"),
+    (How::Rest, "Only made at rest", "Collisions in the sim do not make these: use Make at rest"),
+];
+
 #[derive(Clone, Debug)]
 struct Entry {
+    how: How,
+    /// where collisions make it (one line)
+    origin: String,
     name: String,
     family: &'static str,
     /// MeV
@@ -95,9 +123,67 @@ fn dk_text(d: &Dk) -> String {
     }
 }
 
+/// Where collisions make level lv: on its e⁺e⁻ peak, in the transitions of a
+/// level that is (followed down the decay table), or not at all.
+fn level_origin(lv: &Level) -> (How, String) {
+    if lv.gee > 0.0 {
+        return (How::Beam, format!("e⁺e⁻ at √s = {}", fmt_gev(lv.m / 1000.0)));
+    }
+    // parents: beam levels whose decay chains reach lv
+    let mut parents: Vec<&str> = Vec::new();
+    for top in LEVELS.iter().filter(|l| l.gee > 0.0) {
+        let mut stack = vec![top.name];
+        let mut seen: Vec<&str> = Vec::new();
+        while let Some(n) = stack.pop() {
+            if seen.contains(&n) {
+                continue;
+            }
+            seen.push(n);
+            if let Some(l) = LEVELS.iter().find(|l| l.name == n) {
+                for (d, _) in l.decays {
+                    if let Dk::Tr(t, ..) = d {
+                        stack.push(t);
+                    }
+                }
+            }
+        }
+        if seen[1..].contains(&lv.name) {
+            parents.push(top.name);
+        }
+    }
+    if !parents.is_empty() {
+        return (How::Decay, format!("Decays of {} (fire at {})", parents.join(", "), if parents.len() > 1 { "their peaks" } else { "its peak" }));
+    }
+    if lv.ground {
+        let q = lv.quarks();
+        return (How::Hadron, format!("{q} pairs that end up bound after string breaking"));
+    }
+    if lv.heavy() {
+        return (How::Rest, "No decay in the tables leads here; a heavy pair left near this mass is recognised as it only rarely".into());
+    }
+    (How::Rest, "Strings break into ground-state hadrons: the sim names a light excited meson only when it is made as one \
+                 (real hadronization makes these at the percent level)".into())
+}
+
+/// Where hadronization makes a hadron of quark content q.
+fn hadron_origin(q: &str, rare: bool) -> String {
+    let base = if q.contains('b') {
+        "b b̄ events: e⁺e⁻ above 10.6 GeV (Υ(4S), Z), pp jets, W, Z, tt̄"
+    } else if q.contains('c') {
+        "c c̄ events: e⁺e⁻ above 3.8 GeV, Z, pp jets, W decays"
+    } else if q.contains('s') {
+        "String breaking (s s̄ pairs) in e⁺e⁻ and pp events"
+    } else {
+        "String breaking in every e⁺e⁻ and pp event"
+    };
+    if rare { format!("{base}; rare (under 1 event in 100)") } else { base.into() }
+}
+
 fn catalog() -> Vec<Entry> {
     let mut out = Vec::new();
-    let mut ew = |name: &str, m: f64, info: &str, ee: Option<f64>, mumu: Option<f64>| Entry {
+    let ew = |name: &str, m: f64, info: &str, ee: Option<f64>, mumu: Option<f64>| Entry {
+        how: How::Beam,
+        origin: String::new(),
         name: name.into(),
         family: "Electroweak",
         mass: m * 1000.0,
@@ -140,7 +226,10 @@ fn catalog() -> Vec<Entry> {
             4 => FAMILIES[6],
             _ => FAMILIES[1],
         };
+        let (how, origin) = level_origin(lv);
         out.push(Entry {
+            how,
+            origin,
             name: lv.name.into(),
             family,
             mass: lv.m,
@@ -177,7 +266,10 @@ fn catalog() -> Vec<Entry> {
             1
         };
         let jp = if m.spin == 1 { "1⁻" } else { "0⁻" };
+        let rare = q == "cb" || q == "bc";
         out.push(Entry {
+            how: How::Hadron,
+            origin: hadron_origin(&q, rare),
             name: m.name.clone(),
             family: FAMILIES[f],
             mass: m.mass_mev,
@@ -191,7 +283,18 @@ fn catalog() -> Vec<Entry> {
     }
     for b in &sp.baryons {
         let jp = if b.spin_type == 2 { "3/2⁺" } else { "1/2⁺" };
+        let fam = fam_of(&b.quarks);
+        let heavy = b.quarks.contains(['c', 'b']);
+        let (how, origin) = if fam == 10 {
+            (How::Rest, "Needs two heavy quarks from different pairs in one baryon: about 10⁻⁴ of the B rate in nature, \
+                         never seen in the sim's events".to_string())
+        } else {
+            let rare = heavy && (b.spin_type == 2 || b.quarks.matches('s').count() >= 2);
+            (How::Hadron, hadron_origin(&b.quarks, rare))
+        };
         out.push(Entry {
+            how,
+            origin,
             name: b.name.clone(),
             family: FAMILIES[fam_of(&b.quarks)],
             mass: b.mass_mev,
@@ -205,6 +308,9 @@ fn catalog() -> Vec<Entry> {
     }
     for e in out.iter_mut() {
         e.key = format!("{} {} {} {}", e.name.to_lowercase(), latin(&e.name), e.family.to_lowercase(), latin(&e.info));
+    }
+    for e in out.iter_mut().filter(|e| e.family == "Electroweak") {
+        e.origin = if e.mumu.is_some() { "μ⁺μ⁻ beams (custom beams) in the s channel".into() } else { "e⁺e⁻ beams".into() };
     }
     out.sort_by(|a, b| {
         let fa = FAMILIES.iter().position(|f| *f == a.family).unwrap_or(99);
@@ -250,6 +356,23 @@ impl Picker {
         }
     }
 
+    /// One row of the list.
+    fn row(&mut self, ui: &mut egui::Ui, k: usize) {
+        let en = &self.all[k];
+        let m = if en.mass >= 10000.0 { format!("{:.1} GeV", en.mass / 1000.0) } else { format!("{:.0} MeV", en.mass) };
+        let mut lab = format!("{}   {m}", en.name);
+        if en.ee.is_some() || en.mumu.is_some() {
+            lab += "  ●";
+        }
+        if en.origin.contains("rare") {
+            lab += "  (rare)";
+        }
+        let tip = en.origin.clone();
+        if ui.selectable_label(self.sel == Some(k), lab).on_hover_text(tip).clicked() {
+            self.sel = Some(k);
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui, e: &mut Engine) {
         self.tick(e);
         ui.label(RichText::new("Resonances and hadrons").strong());
@@ -263,29 +386,38 @@ impl Picker {
             (0..self.all.len()).filter(|&k| terms.iter().all(|t| word_match(&self.all[k].key, t))).collect();
         let searching = !terms.is_empty();
         egui::ScrollArea::vertical().id_salt("res_picker").max_height(380.0).show(ui, |ui| {
-            for fam in FAMILIES {
-                let ks: Vec<usize> = hits.iter().copied().filter(|&k| self.all[k].family == fam).collect();
-                if ks.is_empty() {
+            for (how, title, tip) in HOWS {
+                let in_how: Vec<usize> = hits.iter().copied().filter(|&k| self.all[k].how == how).collect();
+                if in_how.is_empty() {
                     continue;
                 }
-                let open = searching || matches!(fam, "Electroweak" | "Charmonium (c c̄)" | "Bottomonium (b b̄)");
-                egui::CollapsingHeader::new(format!("{fam} ({})", ks.len()))
-                    .id_salt(fam)
+                egui::CollapsingHeader::new(RichText::new(format!("{title} ({})", in_how.len())).strong())
+                    .id_salt(("how", title))
                     .open(if searching { Some(true) } else { None })
-                    .default_open(open)
+                    .default_open(how == How::Beam)
                     .show(ui, |ui| {
-                        for k in ks {
-                            let en = &self.all[k];
-                            let m = if en.mass >= 10000.0 { format!("{:.1} GeV", en.mass / 1000.0) } else { format!("{:.0} MeV", en.mass) };
-                            let mut lab = format!("{}   {m}", en.name);
-                            if en.ee.is_some() {
-                                lab += "  ●";
+                        ui.label(RichText::new(tip).weak().small());
+                        for fam in FAMILIES {
+                            let ks: Vec<usize> = in_how.iter().copied().filter(|&k| self.all[k].family == fam).collect();
+                            if ks.is_empty() {
+                                continue;
                             }
-                            if ui.selectable_label(self.sel == Some(k), lab)
-                                .on_hover_text("● made directly by e⁺e⁻ beams").clicked()
-                            {
-                                self.sel = Some(k);
+                            // short groups are listed flat; long ones fold by family
+                            if in_how.len() <= 16 {
+                                for k in ks {
+                                    self.row(ui, k);
+                                }
+                                continue;
                             }
+                            egui::CollapsingHeader::new(format!("{fam} ({})", ks.len()))
+                                .id_salt((title, fam))
+                                .open(if searching { Some(true) } else { None })
+                                .default_open(false)
+                                .show(ui, |ui| {
+                                    for k in ks {
+                                        self.row(ui, k);
+                                    }
+                                });
                         }
                     });
             }
@@ -298,6 +430,8 @@ impl Picker {
         ui.separator();
         ui.label(RichText::new(&en.name).strong().size(16.0));
         ui.label(format!("{:.2} MeV · {}", en.mass, en.info));
+        let how = HOWS.iter().find(|h| h.0 == en.how).map(|h| h.1).unwrap_or("");
+        ui.label(RichText::new(format!("{how}: {}", en.origin)).weak());
         if !en.decays.is_empty() {
             egui::CollapsingHeader::new("Decays in the sim").id_salt("res_decays").show(ui, |ui| {
                 for d in &en.decays {
@@ -361,5 +495,23 @@ mod tests {
         assert!(all.iter().all(|e| FAMILIES.contains(&e.family)));
         assert!(!find("psi").iter().any(|n| n.starts_with('Υ')));
         assert!(find("1--").contains(&"Υ(3S)".to_string()));
+    }
+
+    #[test]
+    fn grouped_by_how_collisions_make_them() {
+        let all = catalog();
+        let how = |n: &str| all.iter().find(|e| e.name == n).unwrap_or_else(|| panic!("{n}")).how;
+        assert_eq!(how("J/ψ"), How::Beam);
+        assert_eq!(how("Υ(3S)"), How::Beam);
+        assert_eq!(how("Z"), How::Beam);
+        assert_eq!(how("χc1(1P)"), How::Decay);
+        assert_eq!(how("χb2(2P)"), How::Decay);
+        assert_eq!(how("D⁰"), How::Hadron);
+        assert_eq!(how("Λb⁰"), How::Hadron);
+        assert_eq!(how("f₂(1270)"), How::Rest);
+        assert_eq!(how("η′(958)"), How::Rest);
+        assert_eq!(how("Υ₂(1D)"), How::Rest);
+        assert!(all.iter().filter(|e| e.family.starts_with("Doubly")).all(|e| e.how == How::Rest));
+        assert!(all.iter().all(|e| !e.origin.is_empty()), "every entry says where it comes from");
     }
 }
