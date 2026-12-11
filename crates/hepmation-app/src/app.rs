@@ -122,6 +122,8 @@ pub struct HepApp {
     was_running: bool,
     last_sandbox: String,
     stash: Option<Stash>,
+    /// why the user's PDF set could not be used (shown in its panel)
+    pdf_err: Option<String>,
 }
 
 impl HepApp {
@@ -142,19 +144,28 @@ impl HepApp {
         }
         cc.egui_ctx.set_fonts(fonts);
         let gpu = cc.wgpu_render_state.as_ref().map(|rs| Gpu::new(rs.device.clone(), rs.queue.clone()));
-        let preset = if data().presets.iter().any(|p| p.0 == preset) { preset } else { "soup" };
+        let preset = if data().presets.iter().any(|p| p.0 == preset) { preset } else { "blank" };
         let page = if preset == "collider" { Page::Collider } else { Page::Sandbox };
         let (e, cool) = Engine::load(preset, 1.0, None);
         let mut studio = crate::studio::Studio::new(st.python_cmd(), &st.last_file);
         studio.media_dir = st.media_dir.clone();
+        // the user's PDF set from the last session (the toy densities if it is gone)
+        let mut pdf_err = None;
+        if !st.pdf_set.is_empty() {
+            match hepmation_physics::pdf::load_set(std::path::Path::new(&st.pdf_set)) {
+                Ok(_) => studio.pdf_set = st.pdf_set.clone(),
+                Err(e) => pdf_err = Some(format!("Could not load the saved PDF set; using the built-in toy. {e}")),
+            }
+        }
         let mut app = HepApp {
+            pdf_err,
             studio,
             picker: Default::default(),
             col_panel: Default::default(),
             page,
             back: page,
             was_running: true,
-            last_sandbox: if preset == "collider" { "soup".into() } else { preset.to_string() },
+            last_sandbox: if preset == "collider" { "blank".into() } else { preset.to_string() },
             stash: None,
             e,
             preset: preset.to_string(),
@@ -457,6 +468,7 @@ impl HepApp {
         }
         let texts = self.scene.draw(gpu, &mut tg.stage, &mut tg.add, &self.e, &self.view);
         self.hud.draw(&mut self.scene, gpu, &mut tg.stage, &self.e, self.view.w, self.view.h);
+        self.hud.draw_pdf_credit(&mut self.scene, gpu, &mut tg.stage, &self.e, self.view.w);
         self.scene.draw_texts(gpu, &mut tg.stage, &texts);
         tg.stage.flush(gpu);
         let (w, h) = tg.size;
@@ -502,7 +514,7 @@ impl HepApp {
         let mut toggles = Vec::new();
         ctx.input(|i| {
             for (key, name) in [(Key::F, "tubes"), (Key::G, "gluons"), (Key::H, "halos"), (Key::X, "grid"), (Key::Y, "photons"),
-                                (Key::N, "letters"), (Key::V, "loops")] {
+                                (Key::N, "letters"), (Key::V, "loops"), (Key::O, "origin")] {
                 if i.key_pressed(key) {
                     toggles.push(name);
                 }
@@ -516,11 +528,15 @@ impl HepApp {
             if i.key_pressed(Key::Enter) {
                 toggles.push("fire");
             }
+            if i.key_pressed(Key::P) && i.modifiers.is_none() {
+                toggles.push("plots");
+            }
         });
         for t in toggles {
             match t {
                 "reset" => self.reset(),
                 "fire" => crate::collider_ui::fire(&mut self.e),
+                "plots" => self.toggle_plots(),
                 "step" => {
                     self.running = false;
                     self.tick(1);
@@ -534,12 +550,19 @@ impl HepApp {
                         "grid" => &mut sh.grid,
                         "photons" => &mut sh.photons,
                         "letters" => &mut sh.letters,
+                        "origin" => &mut sh.origin,
                         _ => &mut sh.loops,
                     };
                     *b = !*b;
                 }
             }
         }
+    }
+
+    /// Show or hide the live plots; remembered for the next start.
+    fn toggle_plots(&mut self) {
+        self.settings.plots = !self.settings.plots;
+        self.settings.save();
     }
 
     /// The Settings window (qt/settings.py SettingsDialog, the parts the
@@ -650,8 +673,11 @@ impl HepApp {
                 self.running = false;
                 self.tick(1);
             }
-            if ui.button("Settings").clicked() {
+            if ui.button("Settings").on_hover_text("Ctrl+,").clicked() {
                 self.settings_open = !self.settings_open;
+            }
+            if ui.selectable_label(self.settings.plots, "Plots").on_hover_text("Live plots under the stage (P)").clicked() {
+                self.toggle_plots();
             }
             if ui.button("Reset").on_hover_text("Start the scene's particles over; your settings stay (R)").clicked() {
                 self.reset();
@@ -737,6 +763,14 @@ impl HepApp {
             if let Some(crate::collider_ui::Ask::Studio(code)) = ask {
                 self.studio.add_scene(&code);
                 self.set_page(Page::Studio);
+            }
+            if self.e.w.p.get("collider", 0.0) > 0.5 && self.e.w.p.get("colMode", 0.0).round() != 0.0 {
+                egui::CollapsingHeader::new("Parton densities (PDF)").default_open(false).show(ui, |ui| {
+                    if crate::collider_ui::pdf_panel(ui, &mut self.settings.pdf_set, &mut self.pdf_err) {
+                        self.studio.pdf_set = self.settings.pdf_set.clone();
+                        self.settings.save();
+                    }
+                });
             }
             egui::CollapsingHeader::new("View").default_open(true).show(ui, |ui| self.camera_ui(ui));
             egui::CollapsingHeader::new("Display").default_open(false).show(ui, |ui| self.display_ui(ui));
@@ -993,7 +1027,7 @@ pub fn slider(ui: &mut egui::Ui, e: &mut Engine, key: &str) {
 
 
 /// The display toggles: (settings key, label, value).
-fn toggles<'a>(sh: &'a mut Show, hd: &'a mut Hud) -> [(&'static str, &'static str, &'a mut bool); 20] {
+fn toggles<'a>(sh: &'a mut Show, hd: &'a mut Hud) -> [(&'static str, &'static str, &'a mut bool); 21] {
     [
         ("tubes", "Tubes", &mut sh.tubes), ("gluons", "Gluons", &mut sh.gluons), ("halos", "Halos", &mut sh.halos),
         ("grid", "Grid", &mut sh.grid), ("sea", "Sea", &mut sh.sea), ("bosons", "Bosons", &mut sh.bosons),
@@ -1001,7 +1035,7 @@ fn toggles<'a>(sh: &'a mut Show, hd: &'a mut Hud) -> [(&'static str, &'static st
         ("neutrinos", "Neutrinos", &mut sh.neutrinos), ("virtual", "Virtual γ", &mut sh.virtual_),
         ("pions", "Pions", &mut sh.pions), ("atoms", "Atoms", &mut sh.atoms), ("flashes", "Flashes", &mut sh.flashes),
         ("bloom", "Glow", &mut sh.bloom), ("letters", "Letters", &mut sh.letters), ("loops", "Loops", &mut sh.loops),
-        ("hud", "HUD", &mut sh.hud), ("ledger", "Ledger", &mut hd.ledger), ("decays", "Decay list", &mut hd.decays),
+        ("hud", "HUD", &mut sh.hud), ("origin", "Origin", &mut sh.origin), ("ledger", "Ledger", &mut hd.ledger), ("decays", "Decay list", &mut hd.decays),
     ]
 }
 
@@ -1065,6 +1099,9 @@ impl eframe::App for HepApp {
         if let Some(p) = tab {
             self.set_page(p);
         }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Comma)) {
+            self.settings_open = !self.settings_open;
+        }
         if self.page != Page::Studio {
             self.keys(&ctx);
         }
@@ -1094,6 +1131,7 @@ impl eframe::App for HepApp {
                     self.page_switch(ui);
                 });
             });
+            self.settings_ui(&ctx);
             egui::CentralPanel::default().show(ui, |ui| self.studio.ui(ui));
             let f = self.studio.file().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
             if f != self.settings.last_file {
@@ -1112,7 +1150,9 @@ impl eframe::App for HepApp {
                 self.side(ui)
             }
         });
-        egui::Panel::bottom("plots").exact_size(PLOTS_H).show(ui, |ui| self.plots.ui(ui));
+        if self.settings.plots {
+            egui::Panel::bottom("plots").exact_size(PLOTS_H).show(ui, |ui| self.plots.ui(ui));
+        }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.stage_ui(ui, frame));
         ctx.request_repaint();
     }

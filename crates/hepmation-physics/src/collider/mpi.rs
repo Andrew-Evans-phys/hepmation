@@ -17,8 +17,8 @@ use hepmation_core::units::{E0_MEV, MQ_MEV, P0_MEV};
 
 /// p⊥0 = MPI_PT0 (√s / 900 GeV)^MPI_POW (GeV): the scale below which the
 /// 2 → 2 cross section is damped (color screening)
-pub const MPI_PT0: f64 = 2.5;
-pub const MPI_POW: f64 = 0.2;
+pub const MPI_PT0: f64 = 1.42;
+pub const MPI_POW: f64 = 0.08;
 /// width of the protons' overlap in impact parameter (sim units, 0.5 fm)
 pub const MPI_R: f64 = 5.0;
 /// at most this many extra scatters per collision

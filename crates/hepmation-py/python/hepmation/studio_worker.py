@@ -6,7 +6,8 @@ command line on stdin:
 
   {"script": path, "display": path shown in errors, "scene": name or null,
    "size": [w, h], "fps": n, "mode": "preview" | "export",
-   "out": video path (export), "crf": n, "x264": preset}
+   "out": video path (export), "crf": n, "x264": preset,
+   "pdf": LHAPDF set folder or "" (the toy densities)}
 
 Messages go back on stdout as a type byte, a 4-byte big-endian length and a
 payload:
@@ -151,6 +152,17 @@ def main():
         return
     if not classes:
         out.send('X', {'msg': 'no Scene subclass in this file', 'line': None, 'tb': ''})
+        out.send('D', {'frames': 0, 't': 0.0, 'path': None, 'ok': False})
+        return
+    # the parton densities the app uses: the user's LHAPDF set, or the toy
+    try:
+        from ._native import load_pdf_set, use_toy_pdf
+        if cmd.get('pdf'):
+            load_pdf_set(cmd['pdf'])
+        else:
+            use_toy_pdf()
+    except Exception as e:
+        out.send('X', {'msg': f'could not load the PDF set: {e}', 'line': None, 'tb': ''})
         out.send('D', {'frames': 0, 't': 0.0, 'path': None, 'ok': False})
         return
     by = {c.__name__: c for c in classes}

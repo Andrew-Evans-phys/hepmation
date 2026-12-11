@@ -33,13 +33,15 @@ pub struct Show {
     pub letters: bool,
     pub loops: bool,
     pub hud: bool,
+    /// a small x/y/z axis marker at the box center
+    pub origin: bool,
 }
 
 impl Default for Show {
     fn default() -> Self {
         Show { tubes: true, gluons: true, halos: true, grid: false, sea: true, bosons: true, quarks: true,
                photons: true, leptons: true, neutrinos: true, virtual_: true, pions: true, atoms: true, flashes: true,
-               bloom: true, letters: false, loops: true, hud: true }
+               bloom: true, letters: false, loops: true, hud: true, origin: false }
     }
 }
 
@@ -283,8 +285,12 @@ impl Scene {
         add.fill(gpu, [0.0, 0.0, 0.0]);
         let lw = pyround(ls).max(1) as f32;
         let mut grid_fm = None;
-        if v.show.grid && c.pj.is_none() {
-            grid_fm = self.draw_grid(st, &c, &mut texts);
+        if v.show.grid {
+            if c.pj.is_none() {
+                grid_fm = self.draw_grid(st, &c, &mut texts);
+            } else {
+                draw_sky_grid(st, &c, &mut texts);
+            }
         }
         let n = wd.n;
         // hadron halos
@@ -389,6 +395,9 @@ impl Scene {
         }
         if c.p_or("collider", 0.0) > 0.5 {
             draw_beams(st, &c);
+        }
+        if v.show.origin {
+            draw_origin(st, &c, &mut texts);
         }
         if c.strings {
             // scale bar: 10 length units = 1 fm
@@ -1711,4 +1720,95 @@ fn draw_beams(st: &mut Layer, c: &Ctx) {
         st.circle([k3[0], k3[1], k3[2], 255.0], q, (7.0 * c.s) as f32, 0.0);
         st.circle([cc[0], cc[1], cc[2], 255.0], q, (2.6 * c.s) as f32, 0.0);
     }
+}
+
+/// Sky grid: lines of latitude and longitude on a sphere far around the eye
+/// (at infinity), so they turn with the camera but never pan or zoom. The poles
+/// sit on the vertical (world y) axis. Drawn through a fixed 90-degree view.
+const SKY_STEP: f64 = 15.0;
+const SKY_FOV: f64 = 90.0;
+
+fn draw_sky_grid(st: &mut Layer, c: &Ctx, texts: &mut Vec<Text>) {
+    let Some(pj) = &c.pj else { return };
+    let (sw, sh) = (c.v.w as f64, c.v.h as f64);
+    let (cx, cy) = (0.5 * sw, 0.5 * sh);
+    let f = cx / (0.5 * SKY_FOV).to_radians().tan();
+    // a world direction -> stage px (None behind the eye or far off the stage)
+    let to_px = |d: [f64; 3]| -> Option<[f32; 2]> {
+        let q = pj.rot(d);
+        let zf = -q[2];
+        if zf < 0.05 {
+            return None;
+        }
+        let (x, y) = (cx + f * q[0] / zf, cy + f * q[1] / zf);
+        (x.abs() < 8.0 * sw && y.abs() < 8.0 * sh).then_some([x as f32, y as f32])
+    };
+    // world y points down; "up" on the sky is -y
+    let dir = |lat: f64, lon: f64| {
+        let (la, lo) = (lat.to_radians(), lon.to_radians());
+        [la.cos() * lo.sin(), -la.sin(), la.cos() * lo.cos()]
+    };
+    let mut curve = |pts: &mut dyn Iterator<Item = [f64; 3]>, col: Rgb| {
+        let c4 = [col[0], col[1], col[2], 255.0];
+        let mut prev: Option<[f32; 2]> = None;
+        for d in pts {
+            let p = to_px(d);
+            if let (Some(a), Some(b)) = (prev, p) {
+                let inside = |q: [f32; 2]| q[0] >= -1.0 && q[0] <= sw as f32 + 1.0 && q[1] >= -1.0 && q[1] <= sh as f32 + 1.0;
+                if inside(a) || inside(b) {
+                    st.line(c4, a, b, 1.0);
+                }
+            }
+            prev = p;
+        }
+    };
+    let n_lat = (90.0 / SKY_STEP) as i64;
+    // parallels (the equator is a major line); the poles are points
+    for i in (1 - n_lat)..n_lat {
+        let lat = i as f64 * SKY_STEP;
+        let col = if i == 0 { GRID_MAJOR } else { GRID_COL };
+        curve(&mut (0..=360).map(|k| dir(lat, k as f64)), col);
+    }
+    // meridians, a major line every 90 degrees
+    let n_lon = (360.0 / SKY_STEP) as i64;
+    for j in 0..n_lon {
+        let lon = j as f64 * SKY_STEP;
+        let col = if (lon % 90.0) == 0.0 { GRID_MAJOR } else { GRID_COL };
+        let top = 90.0 - SKY_STEP;
+        curve(&mut (0..=(2.0 * top) as i64).map(|k| dir(top - k as f64, lon)), col);
+    }
+    // where the world axes meet the sky
+    for (d, name) in [([1.0, 0.0, 0.0], "+x"), ([-1.0, 0.0, 0.0], "-x"), ([0.0, -1.0, 0.0], "up"), ([0.0, 1.0, 0.0], "down"),
+                      ([0.0, 0.0, 1.0], "+z"), ([0.0, 0.0, -1.0], "-z")] {
+        if let Some(p) = to_px(d) {
+            if p[0] > 4.0 && p[0] < sw as f32 - 30.0 && p[1] > 4.0 && p[1] < sh as f32 - 30.0 {
+                texts.push(Text { x: p[0] as f64 + 4.0, y: p[1] as f64 + 2.0, text: name.into(), col: [96.0, 104.0, 140.0],
+                                  size: 12.0, center: false });
+            }
+        }
+    }
+}
+
+/// A small axis marker (x, y up, z) at the box center, drawn through the camera.
+fn draw_origin(st: &mut Layer, c: &Ctx, texts: &mut Vec<Text>) {
+    let (x0, y0, z0) = (0.5 * c.bw, 0.5 * c.bh, 0.5 * c.d);
+    let arm = 36.0 / c.s;
+    let (ox, oy, _) = c.pt(x0, y0, z0);
+    let (ox, oy) = (ox * c.s, oy * c.s);
+    if !c.on_stage(ox, oy, 50.0) {
+        return;
+    }
+    let col = MUTE;
+    let c4 = [col[0], col[1], col[2], 220.0];
+    for (dv, name) in [([1.0, 0.0, 0.0], "x"), ([0.0, -1.0, 0.0], "y"), ([0.0, 0.0, 1.0], "z")] {
+        let (ax, ay, _) = c.pt(x0 + arm * dv[0], y0 + arm * dv[1], z0 + arm * dv[2]);
+        let (ax, ay) = (ax * c.s, ay * c.s);
+        if (ax - ox).hypot(ay - oy) < 6.0 {
+            continue;
+        }
+        st.line(c4, [ox as f32, oy as f32], [ax as f32, ay as f32], 1.5);
+        let (ux, uy) = ((ax - ox) / (ax - ox).hypot(ay - oy), (ay - oy) / (ax - ox).hypot(ay - oy));
+        texts.push(Text { x: ax + 7.0 * ux - 3.5, y: ay + 7.0 * uy - 7.0, text: name.into(), col, size: 12.0, center: false });
+    }
+    st.circle(c4, [ox as f32, oy as f32], 3.0, 0.0);
 }

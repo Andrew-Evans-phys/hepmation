@@ -107,6 +107,25 @@ git tag v0.1.0 && git push origin v0.1.0     # .github/workflows/release.yml mak
 dist build --artifacts=local                # the same archive locally, for this machine
 ```
 
+## The app
+
+`hepmation` opens on an empty Sandbox; pick a scene in **Scenes** or add
+particles by hand. Settings (Ctrl+,) chooses another start scene and is
+saved to `HEPmation/settings.json` in the user's config folder. The live
+plots under the stage are off until you press **Plots** (or P), and they
+hold still while the sim is paused.
+
+| Key | Does |
+| --- | --- |
+| Ctrl+1 / 2 / 3 | Sandbox, Collider, Studio |
+| Ctrl+, | Settings |
+| Space | pause / play |
+| S, R | one step, reset |
+| [ and ] | slower, faster |
+| P | live plots |
+| F G H X Y N V | tubes, gluons, halos, grid, photons, letters, loops |
+| Z | reset zoom and pan |
+
 ## Rendering scenes
 
 Scene scripts (subclasses of `hepmation.director.Scene`, in the spirit of
@@ -148,6 +167,22 @@ installed (`pip install hepmation-*.whl`). It uses `python` on Windows and
 `python3` elsewhere; set `$HEPMATION_PYTHON` or `"python"` in settings.json
 to pick another one. Videos go to `media/<script>/` next to the script
 unless `"media_dir"` is set.
+
+## Parton densities (PDF sets)
+
+pp collisions use HEPmation's own toy parton densities by default:
+leading-order shapes evolved with its own DGLAP code (MODEL.md, section
+15.4). HEPmation ships no PDF sets and downloads none. To use a real set,
+download one yourself in LHAPDF 6 format (the sets are listed at
+https://lhapdf.hepforge.org/pdfsets, files at
+https://lhapdfsets.web.cern.ch/current/), unpack it, and point the app at
+its folder (Collider tab, **Parton densities (PDF)**, **Load PDF set…**) or
+call `hepmation.load_pdf_set("path/to/CT18LO")` in a scene script. A
+leading-order set matches the collider's leading-order cross sections best.
+HEPmation reads the set with its own reader (no LHAPDF code). While a set is
+loaded, the picture and every exported frame carry a label naming the set
+and its reference: cite the set's authors when you show the result.
+`hepmation.use_toy_pdf()` goes back to the toy.
 
 ## License
 

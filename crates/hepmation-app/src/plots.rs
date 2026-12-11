@@ -51,6 +51,10 @@ impl Plots {
 
     /// Record one point of every series (e classified already).
     pub fn sample(&mut self, e: &Engine, t_fm: f64) {
+        // Paused: sim time has not moved, so add no point (the plots hold still).
+        if self.t.last() == Some(&t_fm) {
+            return;
+        }
         let w = &e.w;
         let keys = &data().stat_keys;
         let stat = |arr: &[i64], name: &str| keys.iter().position(|s| s == name).map_or(0, |i| arr.get(i).copied().unwrap_or(0)) as f64;

@@ -18,6 +18,8 @@ const TRK_ON: Rgb = hexc(0xc8a0ff);
 const SMALL: f64 = 13.0;
 const ROW: f32 = 17.0;
 const PANEL_BG: [f32; 4] = [8.0, 9.0, 16.0, 170.0];
+/// the user-supplied PDF set's label
+const PDF_COL: Rgb = hexc(0xffd27a);
 
 /// Which panels to draw and the Lund warning's age (App._lw_key/_lw_age).
 #[derive(Clone, Debug)]
@@ -27,12 +29,23 @@ pub struct Hud {
     lw_key: Option<(u64, i64)>,
     lw_age: u32,
     trk: Option<(u64, i64)>,
+    /// this frame's collider panel already names the user's PDF set
+    pdf_in_panel: bool,
 }
 
 impl Default for Hud {
     fn default() -> Self {
-        Hud { ledger: true, decays: true, lw_key: None, lw_age: 0, trk: None }
+        Hud { ledger: true, decays: true, lw_key: None, lw_age: 0, trk: None, pdf_in_panel: false }
     }
+}
+
+/// The label of the user's PDF set when this collider scene uses parton
+/// densities (pp and custom beams), None otherwise.
+fn pdf_label(e: &Engine) -> Option<String> {
+    if p_or(e, "collider", 0.0) <= 0.5 || p_or(e, "colMode", 0.0).round() == 0.0 {
+        return None;
+    }
+    hepmation_physics::pdf::label()
 }
 
 /// Python f"{v:.{p}g}".
@@ -101,6 +114,7 @@ impl Hud {
     /// ledger + decay list (top left), collider panel + event tracker (top
     /// right), the R scan, the Lund banner.
     pub fn draw(&mut self, sc: &mut Scene, gpu: &mut Gpu, st: &mut Layer, e: &Engine, w: u32, h: u32) {
+        self.pdf_in_panel = false;
         let strings = p_or(e, "strings", 0.0) > 0.5;
         let collider = p_or(e, "collider", 0.0) > 0.5;
         if strings && e.w.p.at("flavor") > 0.5 && (self.ledger || self.decays) {
@@ -122,6 +136,23 @@ impl Hud {
                 }
             }
         }
+    }
+
+    /// The label every picture made with a user-supplied PDF set carries:
+    /// the first row of the collider panel when that is drawn, else its own
+    /// box at the top center. Call after `draw` on every frame, also when the
+    /// other text is off.
+    pub fn draw_pdf_credit(&mut self, sc: &mut Scene, gpu: &mut Gpu, st: &mut Layer, e: &Engine, w: u32) {
+        let in_panel = std::mem::replace(&mut self.pdf_in_panel, false);
+        if in_panel {
+            return;
+        }
+        let Some(t) = pdf_label(e) else { return };
+        let img = sc.text_img(&t, SMALL, PDF_COL);
+        let (bw, bh) = (img.w as f32 + 16.0, img.h as f32 + 8.0);
+        let x0 = ((w as f32 - bw) / 2.0).floor().max(0.0);
+        st.rect(PANEL_BG, [x0, 6.0, bw, bh], 0.0);
+        st.sprites(gpu, &[&img], &[0], &[x0 + 8.0], &[10.0], Blend::Alpha, &[1.0]);
     }
 
     /// Text rows in a translucent box.
@@ -219,6 +250,10 @@ impl Hud {
         let (mode, en) = col_mode(e);
         let s = &col.stats;
         let mut lines: Vec<(String, Rgb)> = Vec::new();
+        if let Some(t) = pdf_label(e) {
+            lines.push((t, PDF_COL));
+            self.pdf_in_panel = true;
+        }
         match mode {
             0 => {
                 let (had, mm, _) = xsec::ee_rates(en);

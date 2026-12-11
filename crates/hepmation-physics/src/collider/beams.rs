@@ -739,8 +739,9 @@ impl Collider {
             }
             rest[k] = u;
         }
-        let val1 = hard::is_valence(&mut c.np, p1, x1);
-        let val2 = hard::is_valence(&mut c.np, p2, x2);
+        let q2 = x1 * x2 * e * e;
+        let val1 = hard::is_valence(&mut c.np, p1, x1, q2);
+        let val2 = hard::is_valence(&mut c.np, p2, x2, q2);
         let mut rem: Vec<usize> = a.iter().chain(b.iter()).cloned().collect();
         if p1 == Parton::G && p2 == Parton::G {
             let ia = a[(c.np.random() * 3.0) as usize % 3];

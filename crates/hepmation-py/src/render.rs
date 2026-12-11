@@ -89,6 +89,7 @@ impl Renderer {
                         "gluons" => sh.gluons = b,
                         "halos" => sh.halos = b,
                         "grid" => sh.grid = b,
+                        "origin" => sh.origin = b,
                         "sea" => sh.sea = b,
                         "bosons" => sh.bosons = b,
                         "quarks" => sh.quarks = b,
@@ -171,6 +172,8 @@ impl Renderer {
             self.hud.draw(&mut self.scene, &mut self.gpu, &mut self.stage, &engine.e, self.view.w, self.view.h);
             self.scene.draw_texts(&mut self.gpu, &mut self.stage, &texts);
         }
+        // a user-supplied PDF set is named on every frame, text or not
+        self.hud.draw_pdf_credit(&mut self.scene, &mut self.gpu, &mut self.stage, &engine.e, self.view.w);
         self.stage.flush(&self.gpu);
         let (w, h) = (self.view.w, self.view.h);
         let r = [0.0, 0.0, w as f32, h as f32];
