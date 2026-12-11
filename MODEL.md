@@ -1664,5 +1664,6 @@ What is drawn is chosen to show the physics; nothing drawn changes it.
   in dark ink, as Letters mode labels quarks (a bar over the letter for antiparticles);
   loose quarks and photons are small dots, and quark icons, rings, strings inside
   hadrons and gluon curls are skipped. Products that leave through the walls keep flying
-  beyond the box in a straight line (drawing only). The Display toggle "Far balls" turns
+  beyond the box in a straight line through 3D space, so they turn with the camera like
+  everything else (drawing only). The Display toggle "Far balls" turns
   this off.

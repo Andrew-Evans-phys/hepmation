@@ -169,6 +169,11 @@ impl Proj {
             .collect()
     }
 
+    /// The point the camera turns about (world units).
+    pub fn target(&self) -> [f64; 3] {
+        self.t
+    }
+
     /// The world point's offset from the target, nearest periodic image.
     pub fn offset(&self, x: f64, y: f64, z: f64) -> [f64; 3] {
         [wrap_h(x - self.t[0], self.w), wrap_h(y - self.t[1], self.h), wrap_h(z - self.t[2], self.d)]

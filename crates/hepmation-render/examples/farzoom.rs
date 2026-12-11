@@ -25,6 +25,7 @@ fn main() {
         ("far_0.9".into(), true, 0.9),
         ("far_0.5".into(), true, 0.5),
         ("far_0.5_side".into(), true, 0.5),
+        ("far_0.5_orbit".into(), true, 0.5),
     ];
 
 
@@ -52,6 +53,10 @@ fn main() {
         }
         e.classify();
         for (k, (sc, v, stage, add, fin)) in scenes.iter_mut().enumerate() {
+            if combos[k].0.ends_with("orbit") {
+                // turn the camera as the event runs: everything must move in 3D
+                v.camera = hepmation_render::camera::Camera { yaw: 0.6 * fr as f64, pitch: 20.0, ..Default::default() };
+            }
             let texts = sc.draw(&mut gpu, stage, add, &e, v);
             sc.draw_texts(&mut gpu, stage, &texts);
             stage.flush(&gpu);
