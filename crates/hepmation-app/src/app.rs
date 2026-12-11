@@ -140,7 +140,7 @@ impl HepApp {
         }
         cc.egui_ctx.set_fonts(fonts);
         let gpu = cc.wgpu_render_state.as_ref().map(|rs| Gpu::new(rs.device.clone(), rs.queue.clone()));
-        let preset = if data().presets.iter().any(|p| p.0 == preset) { preset } else { "soup" };
+        let preset = if data().presets.iter().any(|p| p.0 == preset) { preset } else { "blank" };
         let page = if preset == "collider" { Page::Collider } else { Page::Sandbox };
         let (e, cool) = Engine::load(preset, 1.0, None);
         let mut studio = crate::studio::Studio::new(st.python_cmd(), &st.last_file);
@@ -151,7 +151,7 @@ impl HepApp {
             page,
             back: page,
             was_running: true,
-            last_sandbox: if preset == "collider" { "soup".into() } else { preset.to_string() },
+            last_sandbox: if preset == "collider" { "blank".into() } else { preset.to_string() },
             stash: None,
             e,
             preset: preset.to_string(),
@@ -513,11 +513,15 @@ impl HepApp {
             if i.key_pressed(Key::Enter) {
                 toggles.push("fire");
             }
+            if i.key_pressed(Key::P) && i.modifiers.is_none() {
+                toggles.push("plots");
+            }
         });
         for t in toggles {
             match t {
                 "reset" => self.reset(),
                 "fire" => crate::collider_ui::fire(&mut self.e),
+                "plots" => self.toggle_plots(),
                 "step" => {
                     self.running = false;
                     self.tick(1);
@@ -537,6 +541,12 @@ impl HepApp {
                 }
             }
         }
+    }
+
+    /// Show or hide the live plots; remembered for the next start.
+    fn toggle_plots(&mut self) {
+        self.settings.plots = !self.settings.plots;
+        self.settings.save();
     }
 
     /// The Settings window (qt/settings.py SettingsDialog, the parts the
@@ -647,8 +657,11 @@ impl HepApp {
                 self.running = false;
                 self.tick(1);
             }
-            if ui.button("Settings").clicked() {
+            if ui.button("Settings").on_hover_text("Ctrl+,").clicked() {
                 self.settings_open = !self.settings_open;
+            }
+            if ui.selectable_label(self.settings.plots, "Plots").on_hover_text("Live plots under the stage (P)").clicked() {
+                self.toggle_plots();
             }
             if ui.button("Reset").on_hover_text("Start the scene's particles over; your settings stay (R)").clicked() {
                 self.reset();
@@ -1056,6 +1069,9 @@ impl eframe::App for HepApp {
         if let Some(p) = tab {
             self.set_page(p);
         }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Comma)) {
+            self.settings_open = !self.settings_open;
+        }
         if self.page != Page::Studio {
             self.keys(&ctx);
         }
@@ -1085,6 +1101,7 @@ impl eframe::App for HepApp {
                     self.page_switch(ui);
                 });
             });
+            self.settings_ui(&ctx);
             egui::CentralPanel::default().show(ui, |ui| self.studio.ui(ui));
             let f = self.studio.file().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
             if f != self.settings.last_file {
@@ -1103,7 +1120,9 @@ impl eframe::App for HepApp {
                 self.side(ui)
             }
         });
-        egui::Panel::bottom("plots").exact_size(PLOTS_H).show(ui, |ui| self.plots.ui(ui));
+        if self.settings.plots {
+            egui::Panel::bottom("plots").exact_size(PLOTS_H).show(ui, |ui| self.plots.ui(ui));
+        }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.stage_ui(ui, frame));
         ctx.request_repaint();
     }

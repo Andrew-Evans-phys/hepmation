@@ -16,7 +16,10 @@ fn main() -> eframe::Result<()> {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("HEPmation")
             .with_inner_size([1600.0, 1000.0])
-            .with_min_inner_size([900.0, 600.0]),
+            .with_min_inner_size([900.0, 600.0])
+            .with_icon(std::sync::Arc::new(
+                eframe::icon_data::from_png_bytes(include_bytes!("../../../docs/logo.png")).unwrap_or_default(),
+            )),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };

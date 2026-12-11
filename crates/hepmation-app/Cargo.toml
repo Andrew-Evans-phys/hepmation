@@ -14,6 +14,7 @@ upgrade-guid = "1B1737E4-39A4-4419-BFA7-9F77674B67B9"
 path-guid = "F9856549-3D85-47A2-A9B4-66583E814E27"
 license = false
 eula = false
+product-icon = "wix/hepmation.ico"
 
 [[bin]]
 name = "hepmation"
@@ -30,3 +31,7 @@ serde_json = "1"
 dirs = "6"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+
+# The logo as the .exe's icon (Explorer, pinned taskbar shortcuts).
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
