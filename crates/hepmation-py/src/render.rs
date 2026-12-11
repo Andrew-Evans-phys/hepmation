@@ -89,6 +89,7 @@ impl Renderer {
                         "gluons" => sh.gluons = b,
                         "halos" => sh.halos = b,
                         "grid" => sh.grid = b,
+                        "origin" => sh.origin = b,
                         "sea" => sh.sea = b,
                         "bosons" => sh.bosons = b,
                         "quarks" => sh.quarks = b,

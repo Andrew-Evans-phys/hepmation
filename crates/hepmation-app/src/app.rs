@@ -511,7 +511,7 @@ impl HepApp {
         let mut toggles = Vec::new();
         ctx.input(|i| {
             for (key, name) in [(Key::F, "tubes"), (Key::G, "gluons"), (Key::H, "halos"), (Key::X, "grid"), (Key::Y, "photons"),
-                                (Key::N, "letters"), (Key::V, "loops")] {
+                                (Key::N, "letters"), (Key::V, "loops"), (Key::O, "origin")] {
                 if i.key_pressed(key) {
                     toggles.push(name);
                 }
@@ -543,6 +543,7 @@ impl HepApp {
                         "grid" => &mut sh.grid,
                         "photons" => &mut sh.photons,
                         "letters" => &mut sh.letters,
+                        "origin" => &mut sh.origin,
                         _ => &mut sh.loops,
                     };
                     *b = !*b;
@@ -1004,7 +1005,7 @@ pub fn slider(ui: &mut egui::Ui, e: &mut Engine, key: &str) {
 
 
 /// The display toggles: (settings key, label, value).
-fn toggles<'a>(sh: &'a mut Show, hd: &'a mut Hud) -> [(&'static str, &'static str, &'a mut bool); 20] {
+fn toggles<'a>(sh: &'a mut Show, hd: &'a mut Hud) -> [(&'static str, &'static str, &'a mut bool); 21] {
     [
         ("tubes", "Tubes", &mut sh.tubes), ("gluons", "Gluons", &mut sh.gluons), ("halos", "Halos", &mut sh.halos),
         ("grid", "Grid", &mut sh.grid), ("sea", "Sea", &mut sh.sea), ("bosons", "Bosons", &mut sh.bosons),
@@ -1012,7 +1013,7 @@ fn toggles<'a>(sh: &'a mut Show, hd: &'a mut Hud) -> [(&'static str, &'static st
         ("neutrinos", "Neutrinos", &mut sh.neutrinos), ("virtual", "Virtual γ", &mut sh.virtual_),
         ("pions", "Pions", &mut sh.pions), ("atoms", "Atoms", &mut sh.atoms), ("flashes", "Flashes", &mut sh.flashes),
         ("bloom", "Glow", &mut sh.bloom), ("letters", "Letters", &mut sh.letters), ("loops", "Loops", &mut sh.loops),
-        ("hud", "HUD", &mut sh.hud), ("ledger", "Ledger", &mut hd.ledger), ("decays", "Decay list", &mut hd.decays),
+        ("hud", "HUD", &mut sh.hud), ("origin", "Origin", &mut sh.origin), ("ledger", "Ledger", &mut hd.ledger), ("decays", "Decay list", &mut hd.decays),
     ]
 }
 

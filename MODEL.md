@@ -1591,5 +1591,9 @@ What is drawn is chosen to show the physics; nothing drawn changes it.
   `view()` and `orbit()`) turns the camera about the point it is centered on: down the
   beam (along x), from the top, a three-quarter view, or any turn and tilt, flat or with
   perspective. A turned camera shows the scene unwrapped around that point, each bound
-  cluster kept whole, and depth shading follows the depth from the camera. The coordinate
-  grid is drawn only head-on.
+  cluster kept whole, and depth shading follows the depth from the camera. Head-on, the
+  grid is a flat square grid in fm; when the camera turns it becomes a sky grid of
+  latitude and longitude lines (15° apart, poles straight up and down) on a sphere at
+  infinity around the eye, which turns with the camera but does not pan or zoom, with the
+  ±x, ±z, up and down directions labeled where they meet the sky. The Origin toggle
+  (key O) draws a small x, y (up), z axis marker at the box center in any view.
