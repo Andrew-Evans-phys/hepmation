@@ -107,6 +107,25 @@ git tag v0.1.0 && git push origin v0.1.0     # .github/workflows/release.yml mak
 dist build --artifacts=local                # the same archive locally, for this machine
 ```
 
+## The app
+
+`hepmation` opens on an empty Sandbox; pick a scene in **Scenes** or add
+particles by hand. Settings (Ctrl+,) chooses another start scene and is
+saved to `HEPmation/settings.json` in the user's config folder. The live
+plots under the stage are off until you press **Plots** (or P), and they
+hold still while the sim is paused.
+
+| Key | Does |
+| --- | --- |
+| Ctrl+1 / 2 / 3 | Sandbox, Collider, Studio |
+| Ctrl+, | Settings |
+| Space | pause / play |
+| S, R | one step, reset |
+| [ and ] | slower, faster |
+| P | live plots |
+| F G H X Y N V | tubes, gluons, halos, grid, photons, letters, loops |
+| Z | reset zoom and pan |
+
 ## Rendering scenes
 
 Scene scripts (subclasses of `hepmation.director.Scene`, in the spirit of

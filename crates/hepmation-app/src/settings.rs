@@ -32,6 +32,8 @@ pub struct Settings {
     pub python: String,
     /// last script open in Studio
     pub last_file: String,
+    /// live plots under the stage shown (off by default; P or the Plots button)
+    pub plots: bool,
     /// folder of the user's LHAPDF set for the collider ("" = the built-in
     /// toy densities)
     pub pdf_set: String,
@@ -43,7 +45,7 @@ impl Default for Settings {
             version: VERSION,
             speed: 1.0,
             substeps: 1,
-            start: "soup".into(),
+            start: "blank".into(),
             scale: 1.0,
             layers: BTreeMap::new(),
             presets: BTreeMap::new(),
@@ -51,12 +53,13 @@ impl Default for Settings {
             media_dir: String::new(),
             python: String::new(),
             last_file: String::new(),
+            plots: false,
             pdf_set: String::new(),
         }
     }
 }
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 pub fn path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("HEPMATION_SETTINGS") {
@@ -100,13 +103,21 @@ impl Settings {
 impl Settings {
     /// v0.1.0 kept the speed in old units (0.3 = today's 1) and ran 6 steps
     /// per frame by default; now speed 1 = old 0.3 and 1 step per frame.
+    /// Layout 1 saved the old default start scene (soup) in every file; the
+    /// default is now the blank Sandbox.
     fn migrate(&mut self) {
+        if self.version >= VERSION {
+            return;
+        }
         if self.version < 1 {
             self.speed /= crate::app::SPEED_UNIT;
             self.substeps = 1;
-            self.version = VERSION;
-            self.save();
         }
+        if self.version < 2 && self.start == "soup" {
+            self.start = "blank".into();
+        }
+        self.version = VERSION;
+        self.save();
     }
 
     /// Python for Studio: HEPMATION_PYTHON, then the setting, then the default.
@@ -129,13 +140,21 @@ mod tests {
 
     #[test]
     fn old_file_migrates() {
-        let mut st: Settings = serde_json::from_str(r#"{"speed": 0.3, "substeps": 6}"#).unwrap();
+        let mut st: Settings = serde_json::from_str(r#"{"speed": 0.3, "substeps": 6, "start": "soup"}"#).unwrap();
         assert_eq!(st.version, 0);
         std::env::set_var("HEPMATION_SETTINGS", std::env::temp_dir().join("hep_mig_test.json"));
         st.migrate();
         assert!((st.speed - 1.0).abs() < 1e-12);
         assert_eq!(st.substeps, 1);
+        assert_eq!(st.start, "blank");
+        assert!(!st.plots);
         let new: Settings = serde_json::from_str(r#"{"version": 1, "speed": 0.5, "substeps": 3}"#).unwrap();
         assert_eq!((new.speed, new.substeps), (0.5, 3));
+        let mut v1: Settings = serde_json::from_str(r#"{"version": 1, "speed": 0.5, "start": "soup"}"#).unwrap();
+        v1.migrate();
+        assert_eq!((v1.speed, v1.start.as_str(), v1.version), (0.5, "blank", VERSION));
+        let mut kept: Settings = serde_json::from_str(r#"{"version": 1, "start": "nucleus"}"#).unwrap();
+        kept.migrate();
+        assert_eq!(kept.start, "nucleus");
     }
 }
