@@ -150,6 +150,8 @@ macro_rules! fx_state {
         let (mut fxc, mut fxk, mut fxn) = (fxc.readwrite(), fxk.readwrite(), fxn.readwrite());
         let $ns = fxn.as_slice_mut()?;
         let n0 = $ns[0];
+        // Some call sites only read this state.
+        #[allow(unused_mut)]
         let mut $f = Fx { x: fxx.as_slice_mut()?, y: fxy.as_slice_mut()?, t: fxt.as_slice_mut()?, c: fxc.as_slice_mut()?,
                           k: fxk.as_slice_mut()?, n: n0 };
     };
@@ -163,6 +165,8 @@ macro_rules! ph_state {
         let (mut ppx, mut ppy, mut ppz, mut pt, mut pn) = (ppx.readwrite(), ppy.readwrite(), ppz.readwrite(), pt.readwrite(), pn.readwrite());
         let $ns = pn.as_slice_mut()?;
         let n0 = $ns[0];
+        // Some call sites only read this state.
+        #[allow(unused_mut)]
         let mut $p = Ph { x: px.as_slice_mut()?, y: py.as_slice_mut()?, z: pz.as_slice_mut()?, px: ppx.as_slice_mut()?,
                           py: ppy.as_slice_mut()?, pz: ppz.as_slice_mut()?, t: pt.as_slice_mut()?, n: n0 };
     };
@@ -176,6 +180,8 @@ macro_rules! lep_state {
         let (mut lvx, mut lvy, mut lvz, mut lk, mut ln) = (lvx.readwrite(), lvy.readwrite(), lvz.readwrite(), lk.readwrite(), ln.readwrite());
         let $ns = ln.as_slice_mut()?;
         let n0 = $ns[0];
+        // Some call sites only read this state.
+        #[allow(unused_mut)]
         let mut $l = Lep { x: lx.as_slice_mut()?, y: ly.as_slice_mut()?, z: lz.as_slice_mut()?, vx: lvx.as_slice_mut()?,
                            vy: lvy.as_slice_mut()?, vz: lvz.as_slice_mut()?, k: lk.as_slice_mut()?, n: n0 };
     };
